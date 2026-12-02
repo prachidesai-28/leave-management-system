@@ -1,0 +1,17 @@
+# Local development profile: starts an embedded PostgreSQL (no Docker/Postgres install needed),
+# seeds demo data and uses development-only keys. NEVER use this profile in production.
+hrp:
+  embedded-db:
+    enabled: true
+    port: 54329
+    data-dir: ${EMBEDDED_DB_DIR:./.local-pg}
+  security:
+    jwt-secret: ${JWT_SECRET:bG9jYWwtZGV2LW9ubHktand0LXNlY3JldC1jaGFuZ2UtbWUtMTIzNDU2Nzg5MA==}
+    cookie-secure: false
+    allowed-origins: http://localhost:5173,http://127.0.0.1:5173
+  crypto:
+    master-key: ${SECRETS_MASTER_KEY:bG9jYWwtZGV2LW9ubHktbWFzdGVyLWtleS0zMmJ5dGU=}
+  demo:
+    seed: true
+    password: ${DEMO_PASSWORD:Demo@12345}
+

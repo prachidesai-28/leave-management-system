@@ -1,0 +1,28 @@
+hrp:
+  embedded-db:
+    enabled: true
+    port: 0
+    data-dir: ""
+  security:
+    jwt-secret: dGVzdC1vbmx5LWp3dC1zZWNyZXQtdGhhdC1pcy1sb25nLWVub3VnaC0xMjM0NQ==
+    cookie-secure: false
+    login-attempts-per-ip: 100000
+  crypto:
+    master-key: dGVzdC1vbmx5LW1hc3Rlci1rZXktMzJieXRlcy0hISE=
+  ai:
+    default-provider: NONE
+  demo:
+    seed: false
+  jobs:
+    enabled: false
+  integrations:
+    allowed-hosts: example.com,*.example.com
+  notifications:
+    email-log:
+      enabled: true
+spring:
+  main:
+    allow-bean-definition-overriding: true
+logging:
+  level:
+    root: WARN
