@@ -1,0 +1,30 @@
+# Render Blueprint: one free web service built from the root Dockerfile.
+# The database is a free Neon PostgreSQL; paste its connection string as DATABASE_URL.
+services:
+  - type: web
+    name: leave-management-system
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SECRETS_MASTER_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      # Demo company and demo accounts, same as the local setup. Public demo only.
+      - key: DEMO_SEED
+        value: "true"
+      - key: DEMO_PASSWORD
+        value: Demo@12345
+      - key: AI_DEFAULT_PROVIDER
+        value: GEMINI
+      - key: GEMINI_API_KEY
+        sync: false

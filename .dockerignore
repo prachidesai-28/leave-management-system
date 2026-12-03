@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+backend/target
+backend/.local-pg
+**/*.log
+.git
+docs/pdf
+verify-id.txt
