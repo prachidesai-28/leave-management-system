@@ -38,7 +38,7 @@ Planned modules (payroll, recruitment, …) appear in the module catalog as **pl
 
 ## Quick start (local, no Docker or PostgreSQL install needed)
 
-Moving to another computer? Follow [docs/SETUP_NEW_DEVICE.md](docs/SETUP_NEW_DEVICE.md).
+New here? Start with the [plain-language project guide](docs/PROJECT_GUIDE.md). Moving to another computer? Follow [docs/SETUP_NEW_DEVICE.md](docs/SETUP_NEW_DEVICE.md).
 
 Requirements: Java 21, Maven 3.9+, Node 22+.
 
@@ -61,11 +61,11 @@ There are three tiers of access:
 
 | Account | Role | Can do |
 |---|---|---|
-| employee@acme.test | Employee | apply for leave, own balances and requests, calendar, policies, Copilot |
-| arjun@acme.test | Employee who manages Neha (employee@acme.test) | everything an employee can, plus the first approval step for his reports, and delegating approvals while away |
-| hr@acme.test | Department HR (Engineering) | everything an employee can, plus: see their department's leave and people, coverage, reports and exports, and approve leave of the department's employees |
-| ops.hr@acme.test | Department HR (Operations) | same, for Operations (the local demo database created before this change uses `ops.lead@acme.test`) |
-| admin@acme.test | Super Admin | everything: all departments, approving leave of HR staff, appointing and removing HR (with their login ID and password) under **Users & HR**, leave setup, balances, issues, employees, AI settings, modules, integrations, audit |
+| neha.kapoor@nexora.in | Employee | apply for leave, own balances and requests, calendar, policies, Copilot |
+| arjun.mehta@nexora.in | Employee who manages Neha (neha.kapoor@nexora.in) | everything an employee can, plus the first approval step for his reports, and delegating approvals while away |
+| priya.sharma@nexora.in | Department HR (Engineering) | everything an employee can, plus: see their department's leave and people, coverage, reports and exports, and approve leave of the department's employees |
+| kavya.nair@nexora.in | Department HR (Customer Success) | same, for Customer Success |
+| admin@nexora.in | Super Admin | everything: all departments, approving leave of HR staff, appointing and removing HR (with their login ID and password) under **Users & HR**, leave setup, balances, issues, employees, AI settings, modules, integrations, audit |
 
 Approval chain: a Super Admin sets up to 5 steps under **Leave setup → Approval chain**: reporting manager, department HR and Super Admin, each optionally only for requests of at least N days (the demo uses manager, then HR, then a Super Admin for 10+ days). The chain is fixed when a request is submitted; balances are only consumed at the last step, and a rejection at any step ends it. Steps with no approver (for example no manager) are skipped. Without a configured chain, a request goes to the HR of the employee's department; a request from an HR person goes to a Super Admin; if a department has no HR, a Super Admin approves. Nobody approves their own request. Approvers who are away can **delegate** their approvals to a colleague for a date range (Approvals page → Out of office). HR cannot change policies, balances, AI settings or users.
 
@@ -88,7 +88,7 @@ Then sign in as a Super Admin → **Integrations** → **Send test email**.
 New organizations start with **Google Gemini** selected (`gemini-flash-latest`, an alias Google keeps pointed at its current Flash model). Until a key is entered the Copilot answers in deterministic mode. After saving the key, **Load models** lists the exact models that key can use; if **Test connection** reports a 404, pick one from that list.
 
 1. Create a key at Google AI Studio (aistudio.google.com → *Get API key*).
-2. Sign in as **admin@acme.test** → **AI settings** → provider *Google Gemini* → paste the key into **API key** → **Save provider** → **Test connection**.
+2. Sign in as **admin@nexora.in** → **AI settings** → provider *Google Gemini* → paste the key into **API key** → **Save provider** → **Test connection**.
 
 Keys are encrypted with `SECRETS_MASTER_KEY`, never shown again and never returned by the API. Alternatively set `GEMINI_API_KEY` in the environment as a bootstrap key. Claude, Groq, OpenAI and other OpenAI-compatible endpoints remain selectable; `AI_DEFAULT_PROVIDER` changes the default for new organizations.
 
@@ -112,6 +112,7 @@ Results of the last run: [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 ## Documentation
 
+- **[Project guide in plain words](docs/PROJECT_GUIDE.md)**: what the system does, every feature step by step, and how to run it
 - [Architecture and data flows](docs/ARCHITECTURE.md)
 - [API conventions](docs/API.md) — live OpenAPI at `/api/v1/openapi`, Swagger UI at `/api/docs`
 - [Module developer guide](docs/MODULE_DEVELOPER_GUIDE.md)

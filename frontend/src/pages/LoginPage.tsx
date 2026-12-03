@@ -14,10 +14,10 @@ const schema = z.object({ email: z.string().email("Enter a valid email"), passwo
 type FormValues = z.infer<typeof schema>;
 
 const DEMO = [
-  { email: "employee@acme.test", label: "Employee" },
-  { email: "arjun@acme.test", label: "Manager (Neha's)" },
-  { email: "hr@acme.test", label: "HR · Engineering" },
-  { email: "admin@acme.test", label: "Super Admin" },
+  { email: "neha.kapoor@nexora.in", label: "Employee (Neha)" },
+  { email: "arjun.mehta@nexora.in", label: "Manager (Arjun)" },
+  { email: "priya.sharma@nexora.in", label: "HR · Engineering (Priya)" },
+  { email: "admin@nexora.in", label: "Super Admin" },
 ];
 
 export function LoginPage() {

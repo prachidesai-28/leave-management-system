@@ -48,17 +48,17 @@ All demo accounts use the password `Demo@12345`.
 
 | Account | Role |
 |---|---|
-| employee@acme.test | Employee (Engineering) |
-| arjun@acme.test | Reporting manager of employee@acme.test (first approval step) |
-| hr@acme.test | Department HR for Engineering |
-| ops.hr@acme.test | Department HR for Operations |
-| admin@acme.test | Super Admin |
+| neha.kapoor@nexora.in | Employee (Engineering) |
+| arjun.mehta@nexora.in | Reporting manager of neha.kapoor@nexora.in (first approval step) |
+| priya.sharma@nexora.in | Department HR for Engineering |
+| kavya.nair@nexora.in | Department HR for Customer Success |
+| admin@nexora.in | Super Admin |
 
 ## 6. Turn on the AI (optional)
 
 API keys are stored encrypted in the local database, which does not move with the code. Enter the key again on the new device:
 
-1. Sign in as **admin@acme.test** and open **AI settings**.
+1. Sign in as **admin@nexora.in** and open **AI settings**.
 2. Choose **Google Gemini**, paste your Google AI Studio key, press **Save provider**.
 3. Press **Load models**, pick a model (for example `gemini-3.5-flash`), save, then press **Test connection**.
 

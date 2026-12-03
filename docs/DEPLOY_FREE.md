@@ -26,7 +26,7 @@ Keep it private: it contains the database password.
 4. Click **Apply**. The first build takes about 10 to 15 minutes.
 5. When it shows **Live**, open the address at the top (for example `https://leave-management-system-xxxx.onrender.com`).
 
-Sign in with the demo accounts, for example `employee@acme.test` / `Demo@12345`.
+Sign in with the demo accounts, for example `neha.kapoor@nexora.in` / `Demo@12345`.
 
 ## How the free plan behaves
 

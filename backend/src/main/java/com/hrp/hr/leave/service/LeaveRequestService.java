@@ -188,7 +188,26 @@ public class LeaveRequestService {
                 Map.of("leaveType", type.getCode(), "chargeableDays", r.getChargeableDays().toPlainString(), "policyVersion", eval.policy().getVersionNo()));
         events.publish("leave.request.submitted", 1, LeaveModule.ID, user.organizationId(), "leave_request", r.getId(), eventPayload(r, type, null));
         notifyCurrentApprovers(user, emp, type, r, LeaveNotificationTemplates.SUBMITTED, "leave-submitted:" + r.getId());
+        notifyOversight(user, emp, type, r);
         return r;
+    }
+
+    /**
+     * Department HR and Super Admins see every new request at once, even while it waits for an earlier
+     * step (for example the reporting manager). People already asked to decide are not told twice.
+     */
+    private void notifyOversight(CurrentUser user, EmployeeRef emp, LeaveType type, LeaveRequest r) {
+        Set<UUID> recipients = new LinkedHashSet<>(routing.approversFor(user.organizationId(), emp, ApprovalRouting.Approver.DEPARTMENT_HR));
+        recipients.addAll(routing.approversFor(user.organizationId(), emp, ApprovalRouting.Approver.SUPER_ADMIN));
+        recipients.removeAll(routing.currentApprovers(r));
+        recipients.remove(user.userId());
+        String waitingFor = ApprovalRouting.currentStep(r).label;
+        for (UUID recipient : recipients) {
+            notifications.notify(user.organizationId(), recipient, LeaveNotificationTemplates.SUBMITTED_FYI,
+                    Map.of("employee", emp.fullName(), "days", fmt(r.getChargeableDays()), "leaveType", type.getName(),
+                            "start", r.getStartDate(), "end", r.getEndDate(), "waitingFor", waitingFor),
+                    "/leave/approvals?view=all", "leave-submitted-fyi:" + r.getId() + ":" + recipient);
+        }
     }
 
     /** Tells the current step's approvers (and their delegates) that the request awaits them. */

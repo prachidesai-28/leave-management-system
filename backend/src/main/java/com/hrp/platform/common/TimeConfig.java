@@ -14,7 +14,8 @@ public class TimeConfig {
     @Bean
     @ConditionalOnMissingBean
     public Clock clock() {
-        return Clock.systemUTC();
+        // Real time everywhere; the demo seeder may shift it on its own thread to record past history.
+        return new ShiftableClock(Clock.systemUTC());
     }
 
     @Bean

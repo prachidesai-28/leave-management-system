@@ -26,10 +26,13 @@ public class LeaveNotificationTemplates implements NotificationTemplateProvider 
     public static final String WORK_REQUESTED = "leave.work.requested";
     public static final String WORK_APPROVED = "leave.work.approved";
     public static final String WORK_REJECTED = "leave.work.rejected";
+    public static final String SUBMITTED_FYI = "leave.request.submitted_fyi";
 
     @Override
     public List<NotificationTemplate> templates() {
         return List.of(
+                new NotificationTemplate(SUBMITTED_FYI, LeaveModule.ID, "New leave request: {employee}",
+                        "{employee} requested {days} day(s) of {leaveType} from {start} to {end}. It is now waiting for {waitingFor}."),
                 new NotificationTemplate(SUBMITTED, LeaveModule.ID, "Leave request from {employee}",
                         "{employee} requested {days} day(s) of {leaveType} from {start} to {end}. It is awaiting your decision."),
                 new NotificationTemplate(APPROVED, LeaveModule.ID, "Your {leaveType} request was approved",
