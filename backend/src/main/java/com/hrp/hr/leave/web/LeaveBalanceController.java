@@ -56,7 +56,7 @@ public class LeaveBalanceController {
                                                         @RequestParam(required = false) Integer year) {
         CurrentUser user = users.get();
         access.requireViewEmployee(user, employeeId);
-        int y = year != null ? year : calendars.today(user.organizationId()).getYear();
+        int y = year != null ? year : calendars.currentLeaveYear(user.organizationId());
         balances(user, employeeId, y);
         return ledger.ledger(employeeId, leaveTypeId, y);
     }
@@ -71,14 +71,15 @@ public class LeaveBalanceController {
     @GetMapping("/reconciliation")
     public List<BalanceLedgerService.Discrepancy> reconcile(@RequestParam(required = false) Integer year) {
         CurrentUser user = users.require(Permissions.LEAVE_BALANCE_ADJUST);
-        return ledger.reconcile(user.organizationId(), year != null ? year : calendars.today(user.organizationId()).getYear());
+        return ledger.reconcile(user.organizationId(), year != null ? year : calendars.currentLeaveYear(user.organizationId()));
     }
 
     private List<BalanceLedgerService.BalanceView> balances(CurrentUser user, UUID employeeId, Integer year) {
         LocalDate today = calendars.today(user.organizationId());
-        int y = year != null ? year : today.getYear();
-        if (y < 2000 || y > today.getYear() + 1) throw ApiException.badRequest("INVALID_YEAR", "Year is out of range");
-        LocalDate asOf = y == today.getYear() ? today : (y < today.getYear() ? LocalDate.of(y, 12, 31) : LocalDate.of(y, 1, 1));
+        var ly = calendars.leaveYear(user.organizationId());
+        int y = year != null ? year : ly.of(today);
+        if (y < 2000 || y > ly.of(today) + 1) throw ApiException.badRequest("INVALID_YEAR", "Year is out of range");
+        LocalDate asOf = ly.asOf(y, today);
         return ledger.balancesFor(user.organizationId(), employeeId, y, asOf);
     }
 }

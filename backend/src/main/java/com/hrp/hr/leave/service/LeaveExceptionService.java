@@ -115,7 +115,7 @@ public class LeaveExceptionService {
             if (e != null) {
                 boolean docs = documents.countByLeaveRequestId(r.getId()) > 0;
                 LeaveValidationService.Evaluation eval = validation.evaluate(orgId, e, t, r.getStartDate(), r.getEndDate(),
-                        r.getStartPortion(), r.getEndPortion(), r.getId(), docs, LeaveValidationService.Mode.APPROVAL);
+                        r.getStartPortion(), r.getEndPortion(), r.getHours(), r.getId(), docs, LeaveValidationService.Mode.APPROVAL);
                 if (eval.documentRequired() && !docs) {
                     findings.add(new Finding("MISSING_DOCUMENT", Severity.MEDIUM, "leave_request", r.getId().toString(), r.getEmployeeId(),
                             "Required supporting document missing (" + who + ", " + t.getCode() + ")",
@@ -166,13 +166,14 @@ public class LeaveExceptionService {
         }
 
         // Ledger reconciliation and negative balances
-        for (BalanceLedgerService.Discrepancy d : ledger.reconcile(orgId, today.getYear())) {
+        int leaveYear = calendars.leaveYear(orgId).of(today);
+        for (BalanceLedgerService.Discrepancy d : ledger.reconcile(orgId, leaveYear)) {
             findings.add(new Finding("BALANCE_DISCREPANCY", Severity.HIGH, "leave_balance", d.balanceId() + ":" + d.bucket(), d.employeeId(),
                     "Balance does not match its ledger (" + d.bucket().toLowerCase() + ")",
                     "Cached value " + d.cached().toPlainString() + " differs from ledger total " + d.ledger().toPlainString() + ".",
                     Map.of("balanceId", d.balanceId().toString(), "cached", d.cached().toPlainString(), "ledger", d.ledger().toPlainString())));
         }
-        for (LeaveBalance b : balances.findByOrganizationIdAndYear(orgId, today.getYear())) {
+        for (LeaveBalance b : balances.findByOrganizationIdAndYear(orgId, leaveYear)) {
             if (b.available().signum() < 0) {
                 boolean allowed = policies.findEffective(b.getLeaveTypeId(), today).stream().findFirst().map(LeavePolicy::isAllowNegative).orElse(false);
                 if (!allowed) {

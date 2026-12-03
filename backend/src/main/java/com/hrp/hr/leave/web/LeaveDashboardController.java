@@ -35,11 +35,14 @@ public class LeaveDashboardController {
     private final LeaveExceptionRepository exceptions;
     private final LeaveConfigService config;
     private final LeaveViews views;
+    private final com.hrp.hr.employees.api.EmployeeDirectory directory;
 
     public LeaveDashboardController(CurrentUserProvider users, CalendarService calendars, BalanceLedgerService ledger,
                                     LeaveRequestRepository requests, LeaveRequestService requestService, HolidayRepository holidays,
                                     AbsenceIndex absences, LeaveAccess access, StaffingConflictService staffing,
-                                    LeaveExceptionRepository exceptions, LeaveConfigService config, LeaveViews views) {
+                                    LeaveExceptionRepository exceptions, LeaveConfigService config, LeaveViews views,
+                                    com.hrp.hr.employees.api.EmployeeDirectory directory) {
+        this.directory = directory;
         this.users = users;
         this.calendars = calendars;
         this.ledger = ledger;
@@ -64,15 +67,18 @@ public class LeaveDashboardController {
     public record HrSection(int orgPending, int overSla, Map<String, Long> openExceptionsBySeverity, int outToday,
                             Map<String, BigDecimal> approvedDaysThisMonth, int approvalSlaHours) {}
 
-    public record Dashboard(LocalDate today, int year, EmployeeSection employee, ManagerSection manager, HrSection hr) {}
+    public record Dashboard(LocalDate today, int year, EmployeeSection employee, ManagerSection manager, HrSection hr,
+                            LocalDate leaveYearStart, LocalDate leaveYearEnd, String leaveYearLabel) {}
 
     @GetMapping
     @Transactional
     public Dashboard dashboard() {
         CurrentUser user = users.get();
         LocalDate today = calendars.today(user.organizationId());
+        var ly = calendars.leaveYear(user.organizationId());
         EmployeeSection emp = null;
         if (user.employeeId() != null && user.has(Permissions.LEAVE_SELF)) {
+            String myLocation = directory.find(user.organizationId(), user.employeeId()).map(e -> e.location()).orElse(null);
             List<LeaveRequest> mine = requests.findByEmployeeIdAndOrganizationIdAndStatusInOrderByCreatedAtDesc(user.employeeId(),
                     user.organizationId(), EnumSet.allOf(LeaveStatus.class), PageRequest.of(0, 100)).getContent();
             List<LeaveRequest> pending = mine.stream().filter(r -> r.getStatus() == LeaveStatus.PENDING).toList();
@@ -80,10 +86,11 @@ public class LeaveDashboardController {
                     .sorted(Comparator.comparing(LeaveRequest::getStartDate)).limit(5).toList();
             List<LeaveRequest> decided = mine.stream().filter(r -> r.getDecidedAt() != null)
                     .sorted(Comparator.comparing(LeaveRequest::getDecidedAt).reversed()).limit(5).toList();
-            emp = new EmployeeSection(ledger.balancesFor(user.organizationId(), user.employeeId(), today.getYear(), today),
+            emp = new EmployeeSection(ledger.balancesFor(user.organizationId(), user.employeeId(), ly.of(today), today),
                     views.requests(user, pending), views.requests(user, upcoming), views.requests(user, decided),
                     holidays.findByOrganizationIdAndDateBetweenOrderByDate(user.organizationId(), today, today.plusDays(90)).stream()
-                            .limit(6).map(h -> new LeaveCalendarController.HolidayView(h.getId(), h.getDate(), h.getName())).toList());
+                            .filter(h -> CalendarService.appliesTo(h, myLocation))
+                            .limit(6).map(LeaveCalendarController.HolidayView::of).toList());
         }
 
         ManagerSection mgr = null;
@@ -119,6 +126,6 @@ public class LeaveDashboardController {
             hr = new HrSection(orgPending.size(), overSla, bySeverity,
                     (int) todaySnap.days().stream().map(d -> d.request().getEmployeeId()).distinct().count(), byType, sla);
         }
-        return new Dashboard(today, today.getYear(), emp, mgr, hr);
+        return new Dashboard(today, ly.of(today), emp, mgr, hr, ly.start(ly.of(today)), ly.end(ly.of(today)), ly.label(ly.of(today)));
     }
 }

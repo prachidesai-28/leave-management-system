@@ -86,6 +86,17 @@ public class LeaveRequest {
     @Column(name = "combined_group_id")
     private UUID combinedGroupId;
 
+    /** Comma-separated approver steps fixed at submission (null = department HR only). */
+    @Column(name = "approval_chain")
+    private String approvalChain;
+
+    /** 1-based index of the step now waiting for a decision. */
+    @Column(name = "approval_step", nullable = false)
+    private int approvalStep = 1;
+
+    /** Hours taken for an hourly (short) leave on a single day; null for day-based leave. */
+    private BigDecimal hours;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -137,6 +148,13 @@ public class LeaveRequest {
         this.cancellationReason = reason;
     }
 
+    public BigDecimal getHours() { return hours; }
+
+    public void setHours(BigDecimal hours) {
+        if (status != LeaveStatus.DRAFT) throw ApiException.conflict("NOT_A_DRAFT", "Only drafts can be edited");
+        this.hours = hours;
+    }
+
     public void updateDraft(UUID leaveTypeId, LocalDate start, LocalDate end, DayPortion sp, DayPortion ep, String reason, Instant now) {
         if (status != LeaveStatus.DRAFT) throw ApiException.conflict("NOT_A_DRAFT", "Only drafts can be edited");
         this.leaveTypeId = leaveTypeId;
@@ -156,6 +174,21 @@ public class LeaveRequest {
 
     public UUID getId() { return id; }
     public UUID getCombinedGroupId() { return combinedGroupId; }
+    public String getApprovalChain() { return approvalChain; }
+    public int getApprovalStep() { return approvalStep; }
+
+    /** Fixes the approval chain when the request is submitted and starts at its first step. */
+    public void startApproval(String chain) {
+        this.approvalChain = chain;
+        this.approvalStep = 1;
+    }
+
+    /** Moves a pending request on to the next approval step. */
+    public void advanceApproval(Instant now) {
+        if (status != LeaveStatus.PENDING) throw ApiException.conflict("INVALID_TRANSITION", "Only pending requests move between approval steps");
+        this.approvalStep++;
+        this.updatedAt = now;
+    }
     public void setCombinedGroupId(UUID combinedGroupId) { this.combinedGroupId = combinedGroupId; }
     public UUID getOrganizationId() { return organizationId; }
     public UUID getEmployeeId() { return employeeId; }

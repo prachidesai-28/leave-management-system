@@ -58,11 +58,21 @@ public class CombinedLeaveService {
     public record Part(UUID leaveTypeId, int days) {}
 
     public record PartPlan(UUID leaveTypeId, String code, String name, String color, int days, LocalDate startDate, LocalDate endDate,
-                           BigDecimal availableBefore, BigDecimal availableAfter, boolean valid, List<LeaveValidationService.PolicyCheck> checks) {}
+                           BigDecimal availableBefore, BigDecimal availableAfter, boolean valid, List<LeaveValidationService.PolicyCheck> checks,
+                           boolean paid) {}
 
-    /** @param suggested true when the server chose the split (no parts were sent) */
+    /**
+     * @param suggested  true when the server chose the split (no parts were sent)
+     * @param unpaidDays days planned as Leave Without Pay (deducted from salary)
+     */
     public record Plan(LocalDate startDate, LocalDate endDate, int workingDays, int plannedDays, boolean suggested, boolean valid,
-                       List<PartPlan> parts, List<String> notes) {}
+                       List<PartPlan> parts, List<String> notes, int unpaidDays) {
+        Plan(LocalDate startDate, LocalDate endDate, int workingDays, int plannedDays, boolean suggested, boolean valid,
+             List<PartPlan> parts, List<String> notes) {
+            this(startDate, endDate, workingDays, plannedDays, suggested, valid, parts, notes,
+                    parts.stream().filter(p -> !p.paid()).mapToInt(PartPlan::days).sum());
+        }
+    }
 
     /** Shows how the dates would be split. Without parts, suggests a split that spreads the absence over the employee's leave types. */
     @Transactional
@@ -70,7 +80,7 @@ public class CombinedLeaveService {
         CurrentUserProvider.require(user, Permissions.LEAVE_SELF);
         EmployeeRef emp = self(user);
         checkDates(start, end);
-        WorkingCalendar cal = calendars.calendar(user.organizationId(), start, end);
+        WorkingCalendar cal = calendars.calendar(user.organizationId(), start, end, emp.location());
         int workingDays = LeaveCalculator.workingDays(start, end, cal).size();
         List<String> notes = new ArrayList<>();
         if (workingDays == 0) return new Plan(start, end, 0, 0, false, false, List.of(), List.of("These dates contain no working days."));
@@ -81,7 +91,7 @@ public class CombinedLeaveService {
         Map<UUID, LeaveType> byId = checkParts(user, chosen);
 
         int planned = chosen.stream().mapToInt(Part::days).sum();
-        Map<UUID, BigDecimal> available = available(user, emp, start.getYear());
+        Map<UUID, BigDecimal> available = available(user, emp, calendars.leaveYear(user.organizationId()).of(start));
         List<PartPlan> out = new ArrayList<>();
         if (planned != workingDays) {
             notes.add("Your dates cover " + workingDays + " working day(s) but the parts add up to " + planned + ".");
@@ -89,7 +99,7 @@ public class CombinedLeaveService {
                 LeaveType t = byId.get(p.leaveTypeId());
                 BigDecimal before = available.getOrDefault(t.getId(), BigDecimal.ZERO);
                 out.add(new PartPlan(t.getId(), t.getCode(), t.getName(), t.getColor(), p.days(), null, null, before,
-                        before.subtract(BigDecimal.valueOf(p.days())), false, List.of()));
+                        before.subtract(BigDecimal.valueOf(p.days())), false, List.of(), t.isPaid()));
             }
             return new Plan(start, end, workingDays, planned, suggested, false, out, notes);
         }
@@ -106,8 +116,9 @@ public class CombinedLeaveService {
                     : e.balances().get(e.balances().size() - 1).availableAfter();
             valid &= e.valid();
             out.add(new PartPlan(t.getId(), t.getCode(), t.getName(), t.getColor(), s.workingDays(), s.start(), s.end(), before, after,
-                    e.valid(), e.checks()));
+                    e.valid(), e.checks(), t.isPaid()));
         }
+        unpaidNotes(user, emp, byId, chosen, available, notes);
         return new Plan(start, end, workingDays, planned, suggested, valid, out, notes);
     }
 
@@ -128,7 +139,7 @@ public class CombinedLeaveService {
                 return requests.findByOrganizationIdAndCombinedGroupIdOrderByStartDate(user.organizationId(), first.get().getCombinedGroupId());
             }
         }
-        WorkingCalendar cal = calendars.calendar(user.organizationId(), start, end);
+        WorkingCalendar cal = calendars.calendar(user.organizationId(), start, end, emp.location());
         List<Segment> segments;
         try {
             segments = LeaveCalculator.splitWorkingDays(start, end, cal, parts.stream().map(Part::days).toList());
@@ -161,15 +172,21 @@ public class CombinedLeaveService {
      * Spreads the absence over the employee's leave types: every type gets an equal share first, then
      * the remaining days go to leave that would otherwise lapse at year end (no carry-forward), largest
      * balance first. Each share is capped by the balance, the policy's longest stretch and notice rules.
-     * Medical leave is never suggested.
+     * Medical and special leave (maternity, bereavement...) are never suggested. Any shortfall is filled
+     * with unpaid leave (Leave Without Pay) when the organization offers it.
      */
     List<Part> suggest(CurrentUser user, EmployeeRef emp, LocalDate start, int workingDays, List<String> notes) {
-        Map<UUID, BigDecimal> available = available(user, emp, start.getYear());
+        Map<UUID, BigDecimal> available = available(user, emp, calendars.leaveYear(user.organizationId()).of(start));
         LocalDate today = calendars.today(user.organizationId());
         record Candidate(LeaveType type, int cap, boolean lapses, BigDecimal available) {}
         List<Candidate> candidates = new ArrayList<>();
+        LeaveType unpaid = null;
         for (LeaveType t : types.findByOrganizationIdAndActiveTrueOrderByCode(user.organizationId())) {
-            if (t.isMedical()) continue;
+            if (t.isMedical() || !t.isGeneralPurpose() || !t.eligibleFor(emp.gender())) continue;
+            if (!t.isPaid()) {
+                if (unpaid == null && policies.effectiveOn(t.getId(), start).isPresent()) unpaid = t;
+                continue;
+            }
             Optional<LeavePolicy> policy = policies.effectiveOn(t.getId(), start);
             if (policy.isEmpty()) continue;
             LeavePolicy p = policy.get();
@@ -180,13 +197,13 @@ public class CombinedLeaveService {
             boolean lapses = p.getCarryForwardMax() != null && p.getCarryForwardMax().signum() == 0;
             candidates.add(new Candidate(t, cap, lapses, available.getOrDefault(t.getId(), BigDecimal.ZERO)));
         }
-        if (candidates.isEmpty()) {
+        if (candidates.isEmpty() && unpaid == null) {
             notes.add("No leave type has enough balance or notice for these dates.");
             return List.of();
         }
         Map<UUID, Integer> share = new LinkedHashMap<>();
         int left = workingDays;
-        int even = workingDays / candidates.size();
+        int even = candidates.isEmpty() ? 0 : workingDays / candidates.size();
         for (Candidate c : candidates) {
             int n = Math.min(even, c.cap());
             share.put(c.type().getId(), n);
@@ -201,8 +218,17 @@ public class CombinedLeaveService {
             share.merge(c.type().getId(), n, Integer::sum);
             left -= n;
         }
+        int unpaidDays = 0;
+        if (left > 0 && unpaid != null) {
+            LeavePolicy p = policies.effectiveOn(unpaid.getId(), start).orElseThrow();
+            int cap = p.getMaxConsecutiveDays() == null ? left : p.getMaxConsecutiveDays().setScale(0, RoundingMode.FLOOR).intValue();
+            unpaidDays = Math.min(left, cap);
+            left -= unpaidDays;
+        }
         if (left > 0) {
             notes.add("Your balances cover " + (workingDays - left) + " of " + workingDays + " working days; shorten the dates or adjust the parts.");
+        } else if (unpaidDays > 0) {
+            notes.add("Suggested: all your available paid leave first, then " + unpaidDays + " day(s) of " + unpaid.getName() + " for the rest.");
         } else {
             notes.add("Suggested: an even share of each leave type, with the extra days taken from leave that would lapse at year end.");
         }
@@ -211,12 +237,38 @@ public class CombinedLeaveService {
             int n = share.get(c.type().getId());
             if (n > 0) out.add(new Part(c.type().getId(), n));
         }
+        // Unpaid days go last, so the paid days come first in the absence.
+        if (unpaidDays > 0) out.add(new Part(unpaid.getId(), unpaidDays));
         return out;
+    }
+
+    /** Explains the salary effect of unpaid parts and warns when paid leave is still left unused. */
+    private void unpaidNotes(CurrentUser user, EmployeeRef emp, Map<UUID, LeaveType> byId, List<Part> chosen,
+                             Map<UUID, BigDecimal> available, List<String> notes) {
+        int unpaidDays = 0;
+        Map<UUID, Integer> paidUsed = new HashMap<>();
+        for (Part p : chosen) {
+            if (byId.get(p.leaveTypeId()).isPaid()) paidUsed.merge(p.leaveTypeId(), p.days(), Integer::sum);
+            else unpaidDays += p.days();
+        }
+        if (unpaidDays == 0) return; // the plan's unpaidDays carries the salary warning
+        List<String> unused = new ArrayList<>();
+        for (LeaveType t : types.findByOrganizationIdAndActiveTrueOrderByCode(user.organizationId())) {
+            if (!t.isPaid() || t.isMedical() || !t.isGeneralPurpose() || !t.eligibleFor(emp.gender())) continue;
+            int left = available.getOrDefault(t.getId(), BigDecimal.ZERO).setScale(0, RoundingMode.FLOOR).intValue()
+                    - paidUsed.getOrDefault(t.getId(), 0);
+            if (left > 0) unused.add(left + " " + t.getCode());
+        }
+        if (!unused.isEmpty()) notes.add("You still have paid leave you could use instead: " + String.join(", ", unused) + ".");
     }
 
     private Map<UUID, BigDecimal> available(CurrentUser user, EmployeeRef emp, int year) {
         Map<UUID, BigDecimal> out = new HashMap<>();
-        for (BalanceLedgerService.BalanceView b : ledger.balancesFor(user.organizationId(), emp.id(), year, calendars.today(user.organizationId()))) {
+        // Next year's entitlement counts from the leave year's first day, the same way request validation credits it.
+        LocalDate today = calendars.today(user.organizationId());
+        var ly = calendars.leaveYear(user.organizationId());
+        LocalDate asOf = year > ly.of(today) ? ly.start(year) : today;
+        for (BalanceLedgerService.BalanceView b : ledger.balancesFor(user.organizationId(), emp.id(), year, asOf)) {
             out.put(b.leaveTypeId(), b.available());
         }
         return out;

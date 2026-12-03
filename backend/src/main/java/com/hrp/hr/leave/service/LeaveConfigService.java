@@ -50,7 +50,24 @@ public class LeaveConfigService {
     // ------------------------------------------------------------ leave types
 
     public record LeaveTypeInput(String code, String name, String description, String color, boolean allowHalfDay,
-                                 boolean medical, boolean active) {}
+                                 boolean medical, boolean active, boolean paid, String eligibleGender, boolean generalPurpose,
+                                 boolean allowHourly) {
+        public LeaveTypeInput(String code, String name, String description, String color, boolean allowHalfDay,
+                              boolean medical, boolean active, boolean paid, String eligibleGender, boolean generalPurpose) {
+            this(code, name, description, color, allowHalfDay, medical, active, paid, eligibleGender, generalPurpose, false);
+        }
+        public LeaveTypeInput(String code, String name, String description, String color, boolean allowHalfDay,
+                              boolean medical, boolean active) {
+            this(code, name, description, color, allowHalfDay, medical, active, true, "ANY", true);
+        }
+    }
+
+    private static String gender(String g) {
+        if (g == null || g.isBlank()) return "ANY";
+        String v = g.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("ANY", "FEMALE", "MALE").contains(v)) throw ApiException.badRequest("INVALID_GENDER", "Eligibility must be ANY, FEMALE or MALE");
+        return v;
+    }
 
     @Transactional
     public LeaveType createType(CurrentUser user, LeaveTypeInput in) {
@@ -63,8 +80,12 @@ public class LeaveConfigService {
         t.setDescription(in.description());
         t.setAllowHalfDay(in.allowHalfDay());
         t.setActive(in.active());
+        t.setPaid(in.paid());
+        t.setEligibleGender(gender(in.eligibleGender()));
+        t.setGeneralPurpose(in.generalPurpose());
+        t.setAllowHourly(in.allowHourly());
         types.save(t);
-        audit.record(user, "leave.type.created", "leave_type", t.getId(), Map.of("code", code));
+        audit.record(user, "leave.type.created", "leave_type", t.getId(), Map.of("code", code, "paid", in.paid()));
         return t;
     }
 
@@ -79,6 +100,10 @@ public class LeaveConfigService {
         t.setAllowHalfDay(in.allowHalfDay());
         t.setMedical(in.medical());
         t.setActive(in.active());
+        t.setPaid(in.paid());
+        t.setEligibleGender(gender(in.eligibleGender()));
+        t.setGeneralPurpose(in.generalPurpose());
+        t.setAllowHourly(in.allowHourly());
         types.save(t);
         audit.record(user, "leave.type.updated", "leave_type", id, Map.of("active", in.active(), "medical", in.medical()));
         return t;
@@ -131,14 +156,26 @@ public class LeaveConfigService {
 
     @Transactional
     public Holiday addHoliday(CurrentUser user, LocalDate date, String name, boolean aiAssisted) {
+        return addHoliday(user, date, name, null, aiAssisted);
+    }
+
+    /** @param location null = every work location; otherwise only employees at that location get the day off. */
+    @Transactional
+    public Holiday addHoliday(CurrentUser user, LocalDate date, String name, String location, boolean aiAssisted) {
         require(user);
         if (name == null || name.isBlank() || name.length() > 150) throw ApiException.badRequest("INVALID_HOLIDAY", "Holiday name is required (max 150 characters)");
-        if (holidays.existsByOrganizationIdAndDate(user.organizationId(), date)) {
-            throw ApiException.conflict("HOLIDAY_EXISTS", "A holiday already exists on " + date);
+        String loc = location == null || location.isBlank() ? null : location.trim();
+        if (loc != null && loc.length() > 60) throw ApiException.badRequest("INVALID_HOLIDAY", "Location is at most 60 characters");
+        for (Holiday existing : holidays.findByOrganizationIdAndDate(user.organizationId(), date)) {
+            if (existing.getLocation() == null || loc == null || existing.getLocation().equalsIgnoreCase(loc)) {
+                throw ApiException.conflict("HOLIDAY_EXISTS", "A holiday already exists on " + date
+                        + (existing.getLocation() == null ? " for every location" : " for " + existing.getLocation()));
+            }
         }
-        Holiday h = new Holiday(user.organizationId(), date, name.trim());
+        Holiday h = new Holiday(user.organizationId(), date, name.trim(), loc);
         holidays.save(h);
-        Map<String, Object> details = Map.of("date", date.toString(), "name", h.getName());
+        Map<String, Object> details = loc == null ? Map.of("date", date.toString(), "name", h.getName())
+                : Map.of("date", date.toString(), "name", h.getName(), "location", loc);
         if (aiAssisted) audit.recordAiAssisted(user, "leave.holiday.created", "holiday", h.getId(), details);
         else audit.record(user, "leave.holiday.created", "holiday", h.getId(), details);
         return h;
@@ -179,16 +216,32 @@ public class LeaveConfigService {
 
     @Transactional
     public LeaveSettings updateSettings(CurrentUser user, int slaHours, BigDecimal largeAdjustment, int maxDocumentBytes, long version) {
+        LeaveSettings s = settings(user.organizationId());
+        return updateSettings(user, slaHours, largeAdjustment, maxDocumentBytes, s.getLeaveYearStartMonth(), s.getHoursPerDay(), s.getCompOffExpiryDays(), version);
+    }
+
+    @Transactional
+    public LeaveSettings updateSettings(CurrentUser user, int slaHours, BigDecimal largeAdjustment, int maxDocumentBytes,
+                                        int leaveYearStartMonth, BigDecimal hoursPerDay, int compOffExpiryDays, long version) {
         require(user);
         LeaveSettings s = settings(user.organizationId());
         if (s.getVersion() != version) throw ApiException.conflict("STALE_DATA", "Settings were changed by someone else.");
         if (slaHours < 1 || slaHours > 720) throw ApiException.badRequest("INVALID_SETTINGS", "Approval SLA must be 1-720 hours");
         if (largeAdjustment.signum() <= 0) throw ApiException.badRequest("INVALID_SETTINGS", "Large adjustment threshold must be positive");
         if (maxDocumentBytes < 1024 || maxDocumentBytes > 6 * 1024 * 1024) throw ApiException.badRequest("INVALID_SETTINGS", "Max document size must be between 1 KB and 6 MB");
+        if (leaveYearStartMonth < 1 || leaveYearStartMonth > 12) throw ApiException.badRequest("INVALID_SETTINGS", "Leave year start month must be 1-12");
+        if (hoursPerDay == null || hoursPerDay.compareTo(BigDecimal.ONE) < 0 || hoursPerDay.compareTo(new BigDecimal("24")) > 0) {
+            throw ApiException.badRequest("INVALID_SETTINGS", "Hours per day must be 1-24");
+        }
+        if (compOffExpiryDays < 7 || compOffExpiryDays > 366) throw ApiException.badRequest("INVALID_SETTINGS", "Comp-off expiry must be 7-366 days");
+        boolean yearChanged = s.getLeaveYearStartMonth() != leaveYearStartMonth;
         s.update(slaHours, largeAdjustment, maxDocumentBytes);
+        s.updateLeaveOptions(leaveYearStartMonth, hoursPerDay, compOffExpiryDays);
         settings.saveAndFlush(s);
         audit.record(user, "leave.settings.updated", "leave_settings", user.organizationId(),
-                Map.of("approvalSlaHours", slaHours, "largeAdjustmentThreshold", largeAdjustment.toPlainString()));
+                Map.of("approvalSlaHours", slaHours, "largeAdjustmentThreshold", largeAdjustment.toPlainString(),
+                        "leaveYearStartMonth", leaveYearStartMonth, "hoursPerDay", hoursPerDay.toPlainString(),
+                        "compOffExpiryDays", compOffExpiryDays, "leaveYearChanged", yearChanged));
         return s;
     }
 

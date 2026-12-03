@@ -53,9 +53,28 @@ public class LeaveValidationService {
         this.ledger = ledger;
     }
 
+    /** Why an hourly request is invalid, or null. */
+    static String hourlyError(LeaveType type, LocalDate start, LocalDate end, DayPortion sp, DayPortion ep, BigDecimal hours, BigDecimal hoursPerDay) {
+        if (!type.isAllowHourly()) return type.getName() + " cannot be taken by the hour";
+        if (!start.equals(end)) return "Hourly leave is for a single day";
+        if (sp != DayPortion.FULL || ep != DayPortion.FULL) return "Choose hours or a half day, not both";
+        if (hours.remainder(LeaveCalculator.HALF).signum() != 0) return "Hours must be in steps of 0.5";
+        if (hours.signum() <= 0 || hours.compareTo(hoursPerDay) >= 0) {
+            return "Hourly leave must be less than a full working day (" + hoursPerDay.stripTrailingZeros().toPlainString() + " hours)";
+        }
+        return null;
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public Evaluation evaluate(UUID orgId, EmployeeRef emp, LeaveType type, LocalDate start, LocalDate end,
                                DayPortion sp, DayPortion ep, UUID existingRequestId, boolean documentAttached, Mode mode) {
+        return evaluate(orgId, emp, type, start, end, sp, ep, null, existingRequestId, documentAttached, mode);
+    }
+
+    /** @param hours hours of an hourly (short) leave on one day; null for day-based leave */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Evaluation evaluate(UUID orgId, EmployeeRef emp, LeaveType type, LocalDate start, LocalDate end,
+                               DayPortion sp, DayPortion ep, BigDecimal hours, UUID existingRequestId, boolean documentAttached, Mode mode) {
         List<PolicyCheck> checks = new ArrayList<>();
         LocalDate today = calendars.today(orgId);
 
@@ -64,9 +83,19 @@ public class LeaveValidationService {
             checks.add(fail("DATES_VALID", portionError.get()));
             return new Evaluation(null, null, checks, List.of(), false, documentAttached);
         }
-        checks.add(pass("DATES_VALID", "Dates and day portions are valid"));
+        if (hours != null) {
+            String hourError = hourlyError(type, start, end, sp, ep, hours, calendars.hoursPerDay(orgId));
+            if (hourError != null) {
+                checks.add(fail("HOURS_VALID", hourError));
+                return new Evaluation(null, null, checks, List.of(), false, documentAttached);
+            }
+        }
+        checks.add(pass("DATES_VALID", hours != null ? "Date and hours are valid" : "Dates and day portions are valid"));
 
         if (!type.isActive()) checks.add(fail("LEAVE_TYPE_ACTIVE", type.getName() + " is not currently offered"));
+        if (!type.eligibleFor(emp.gender())) {
+            checks.add(fail("ELIGIBLE", type.getName() + " is offered only to " + type.getEligibleGender().toLowerCase(Locale.ROOT) + " employees"));
+        }
 
         Optional<LeavePolicy> policyOpt = policies.effectiveOn(type.getId(), start);
         if (policyOpt.isEmpty()) {
@@ -80,14 +109,22 @@ public class LeaveValidationService {
             checks.add(fail("HALF_DAY_ALLOWED", type.getName() + " cannot be taken as half days"));
         }
 
-        WorkingCalendar cal = calendars.calendar(orgId, start, end);
-        LeaveCalculator.Calculation calc = LeaveCalculator.calculate(start, end, sp, ep, cal, policy.isCountNonWorkingDays());
+        WorkingCalendar cal = calendars.calendar(orgId, start, end, emp.location());
+        LeaveCalculator.Calculation calc = hours != null
+                ? LeaveCalculator.hourly(start, LeaveCalculator.hoursToDays(hours, calendars.hoursPerDay(orgId)), cal, policy.isCountNonWorkingDays())
+                : LeaveCalculator.calculate(start, end, sp, ep, cal, policy.isCountNonWorkingDays());
 
         if (calc.chargeableDays().signum() == 0) {
             checks.add(fail("CHARGEABLE_DAYS", "The selected dates fall entirely on non-working days or holidays"));
         } else {
-            checks.add(pass("CHARGEABLE_DAYS", calc.chargeableDays().stripTrailingZeros().toPlainString() + " chargeable day(s)"
+            checks.add(pass("CHARGEABLE_DAYS", (hours != null ? hours.stripTrailingZeros().toPlainString() + " hour(s) = " : "")
+                    + calc.chargeableDays().stripTrailingZeros().toPlainString() + " chargeable day(s)"
                     + (calc.nonWorkingDaysExcluded() > 0 ? "; " + calc.nonWorkingDaysExcluded() + " weekend/holiday day(s) excluded" : "")));
+        }
+
+        if (!type.isPaid() && calc.chargeableDays().signum() > 0) {
+            checks.add(warn("UNPAID", calc.chargeableDays().stripTrailingZeros().toPlainString()
+                    + " day(s) of " + type.getName() + " are unpaid and will be deducted from salary"));
         }
 
         // Employment status and dates
@@ -130,9 +167,9 @@ public class LeaveValidationService {
         boolean insufficient = false;
         for (Map.Entry<Integer, BigDecimal> e : calc.byYear().entrySet()) {
             int year = e.getKey();
-            // Next year's entitlement is credited provisionally (from 1 January) so year-end requests can be validated.
-            LocalDate yearStart = LocalDate.of(year, 1, 1);
-            if (year <= today.getYear() + 1) ledger.ensureAllocations(orgId, emp, type, year, yearStart.isAfter(today) ? yearStart : today);
+            // Next year's entitlement is credited provisionally (from its first day) so year-end requests can be validated.
+            LocalDate yearStart = cal.leaveYear().start(year);
+            if (year <= cal.leaveYear().of(today) + 1) ledger.ensureAllocations(orgId, emp, type, year, yearStart.isAfter(today) ? yearStart : today);
             BigDecimal available = balances.findByEmployeeIdAndLeaveTypeIdAndYear(emp.id(), type.getId(), year)
                     .map(LeaveBalance::available).orElse(BigDecimal.ZERO);
             if (existingRequestId != null && ledger.hasPosting(reservationKey(existingRequestId, year))
@@ -145,7 +182,7 @@ public class LeaveValidationService {
         }
         if (insufficient) {
             YearBalance first = yearBalances.stream().filter(y -> y.availableAfter().signum() < 0).findFirst().orElse(yearBalances.get(0));
-            checks.add(fail("SUFFICIENT_BALANCE", "Insufficient " + type.getCode() + " balance for " + first.year() + ": "
+            checks.add(fail("SUFFICIENT_BALANCE", "Insufficient " + type.getCode() + " balance for " + cal.leaveYear().label(first.year()) + ": "
                     + first.availableBefore().stripTrailingZeros().toPlainString() + " available, "
                     + first.requested().stripTrailingZeros().toPlainString() + " requested"));
         } else if (!yearBalances.isEmpty()) {

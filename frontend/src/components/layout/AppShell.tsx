@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
@@ -7,6 +7,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Bell, CalendarDays, CalendarPlus, Home, ListChecks, LogOut, Menu, Moon, Search, Sparkles, Sun, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useApproverStatus } from "@/components/leave/Approvals";
 import type { NavItem, NotificationView, Page } from "@/lib/types";
 import { cn, initials } from "@/lib/utils";
 import { ease } from "@/lib/motion";
@@ -137,7 +138,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
   const nav = useQuery({ queryKey: ["navigation"], queryFn: () => api<NavItem[]>("/platform/navigation"), staleTime: 60_000 });
   useEffect(() => setMobileOpen(false), [location.pathname]);
-  const items = nav.data ?? [];
+  const approverStatus = useApproverStatus(can("leave.self") && !can("leave.team.decide", "leave.org.decide"));
+  const items = useMemo(() => {
+    const list = nav.data ?? [];
+    if (!approverStatus.data?.approver || list.some((i) => i.path === "/leave/approvals")) return list;
+    return [...list, { id: "approvals", label: "Approve requests", path: "/leave/approvals", icon: "Inbox", section: "Manage", order: 100, moduleId: "hr.leave" }];
+  }, [nav.data, approverStatus.data]);
 
   return (
     <div className="flex h-full">
@@ -218,7 +224,8 @@ function MobileTabBar({ onAsk }: { onAsk: () => void }) {
     tabs.push({ label: "Apply", to: "/leave/requests?apply=1", icon: <CalendarPlus /> });
     tabs.push({ label: "Requests", to: "/leave/requests", icon: <ListChecks /> });
   }
-  if (can("leave.team.decide", "leave.org.decide")) tabs.push({ label: "Approvals", to: "/leave/approvals", icon: <Bell /> });
+  const approver = useApproverStatus(can("leave.self") && !can("leave.team.decide", "leave.org.decide")).data?.approver;
+  if (can("leave.team.decide", "leave.org.decide") || approver) tabs.push({ label: "Approvals", to: "/leave/approvals", icon: <Bell /> });
   else if (can("leave.self")) tabs.push({ label: "Calendar", to: "/leave/calendar", icon: <CalendarDays /> });
   if (can("ai.assistant.use")) tabs.push({ label: "Ask", icon: <Sparkles />, onClick: onAsk });
   if (tabs.length < 3) return null;

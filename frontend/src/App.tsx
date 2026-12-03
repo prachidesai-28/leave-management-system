@@ -25,6 +25,10 @@ function lazyPage(path: string, name: string) {
 const StaffingPage = lazyPage("leave/StaffingPage", "StaffingPage");
 const ReportsPage = lazyPage("leave/ReportsPage", "ReportsPage");
 const PoliciesPage = lazyPage("leave/PoliciesPage", "PoliciesPage");
+const CompOffPage = lazyPage("leave/CompOffPage", "CompOffPage");
+const WorkPage = lazyPage("leave/WorkPage", "WorkPage");
+const EncashmentPage = lazyPage("leave/EncashmentPage", "EncashmentPage");
+const ImportPage = lazyPage("hr/ImportPage", "ImportPage");
 const CopilotPage = lazyPage("CopilotPage", "CopilotPage");
 const EmployeesPage = lazyPage("hr/EmployeesPage", "EmployeesPage");
 const ExceptionsPage = lazyPage("hr/ExceptionsPage", "ExceptionsPage");
@@ -78,6 +82,10 @@ export function App() {
           <Route path="/leave/staffing" element={<StaffingPage />} />
           <Route path="/leave/reports" element={<ReportsPage />} />
           <Route path="/leave/policies" element={<PoliciesPage />} />
+          <Route path="/leave/comp-off" element={<CompOffPage />} />
+          <Route path="/leave/work" element={<WorkPage />} />
+          <Route path="/leave/encashment" element={<EncashmentPage />} />
+          <Route path="/hr/import" element={<ImportPage />} />
           <Route path="/ai" element={<CopilotPage />} />
           <Route path="/hr/employees" element={<EmployeesPage />} />
           <Route path="/hr/exceptions" element={<ExceptionsPage />} />

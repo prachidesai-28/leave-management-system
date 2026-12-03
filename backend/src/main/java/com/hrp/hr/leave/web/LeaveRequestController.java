@@ -8,7 +8,10 @@ import com.hrp.platform.common.PageResponse;
 import com.hrp.platform.security.CurrentUser;
 import com.hrp.platform.security.CurrentUserProvider;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
+import java.math.BigDecimal;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -58,14 +61,16 @@ public class LeaveRequestController {
     }
 
     public record RequestBody(@NotNull UUID leaveTypeId, @NotNull LocalDate startDate, @NotNull LocalDate endDate,
-                              DayPortion startPortion, DayPortion endPortion, @Size(max = 1000) String reason) {
+                              DayPortion startPortion, DayPortion endPortion, @Size(max = 1000) String reason,
+                              @DecimalMin("0.5") @DecimalMax("23.5") BigDecimal hours) {
         LeaveRequestService.RequestInput toInput() {
-            return new LeaveRequestService.RequestInput(leaveTypeId, startDate, endDate, startPortion, endPortion, reason);
+            return new LeaveRequestService.RequestInput(leaveTypeId, startDate, endDate, startPortion, endPortion, reason, hours);
         }
     }
 
     public record DraftUpdate(@NotNull UUID leaveTypeId, @NotNull LocalDate startDate, @NotNull LocalDate endDate,
-                              DayPortion startPortion, DayPortion endPortion, @Size(max = 1000) String reason, long version) {}
+                              DayPortion startPortion, DayPortion endPortion, @Size(max = 1000) String reason, long version,
+                              @DecimalMin("0.5") @DecimalMax("23.5") BigDecimal hours) {}
 
     public record VersionedAction(long version, @Size(max = 1000) String comment) {}
 
@@ -116,7 +121,7 @@ public class LeaveRequestController {
     public LeaveViews.RequestView updateDraft(@PathVariable UUID id, @Valid @org.springframework.web.bind.annotation.RequestBody DraftUpdate body) {
         CurrentUser user = users.get();
         LeaveRequest r = service.updateDraft(user, id, new LeaveRequestService.RequestInput(body.leaveTypeId(), body.startDate(),
-                body.endDate(), body.startPortion(), body.endPortion(), body.reason()), body.version());
+                body.endDate(), body.startPortion(), body.endPortion(), body.reason(), body.hours()), body.version());
         return views.request(user, r);
     }
 

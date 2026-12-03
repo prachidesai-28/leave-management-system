@@ -14,13 +14,15 @@ Honest list of what this release does not do, or does only partially.
 - No clawback of upfront allocation when an employee exits mid-year; requests after the exit date are blocked.
 - Carry-forward is computed once, when the new year starts; prior-year changes after that are not re-carried.
 - Holidays are organization-wide (no location or department calendars).
-- Single-level approval (department HR for employees, Super Admin for HR staff and for departments without HR); no multi-step chains, delegation or out-of-office substitutes.
-- Maternity Leave (ML, 130 working days a year) is offered to every employee: there is no gender or eligibility field yet, and the combined-leave suggestion includes ML like any other non-medical type. Combined leave uses whole days only.
+- Approval chains are organization-wide (not per department or leave type), with at most one step per approver kind (manager, department HR, Super Admin). Requests waiting past the approval SLA are flagged but not escalated automatically. A Super Admin deciding a step completes only that step.
+- Gender eligibility (Maternity, Paternity) applies only when the employee's gender is recorded; employees with no recorded gender stay eligible and HR decides at approval. Combined leave uses whole days only.
+- Leave Without Pay is not yet exported to payroll and has no annual cap (only a per-request maximum). Compensatory Off is credited by HR as a balance adjustment; there is no employee "I worked on a holiday" request yet.
+- Existing organizations keep their leave types after an upgrade: the migration only marks ML as women-only special leave. Add PTL, LWP, CO, BRV, MRG and RH under **Leave setup** (the demo seed creates them).
 - Each HR account looks after exactly one department; several HR accounts can share a department. The former Manager role is retired: managers are plain employees and "Reports to" is informational.
 - Backdated leave is capped at 60 days when a policy allows it.
 
 ## Platform
-- **Email delivery** uses a development channel that logs (masked) instead of sending; a real SMTP/email-provider channel must be added as a `NotificationChannel`.
+- **Email delivery** goes through SMTP when `SMTP_HOST` is set (otherwise a development channel logs masked addresses). Emails are not translated, users cannot opt out per notification type yet, and approve/reject links open the app (no one-click approval from the email).
 - Multi-organization: data model, scoping and isolation tests are in place, but there is no UI to create organizations; the first org and platform admin are created by SQL or demo seed. Module activation is platform-wide, not per organization.
 - Rate limits (login per IP, AI per user) are in-memory per instance.
 - Concurrent refreshes from **several browser tabs** can trip refresh-token reuse detection and sign the user out (refresh is single-flight only within a tab).
@@ -40,6 +42,15 @@ Honest list of what this release does not do, or does only partially.
 - Editing an employee splits the stored full name at the first space into first/last name.
 - Calendar month view only (no week/agenda views); large organizations should filter by department.
 - The login page shows local demo accounts in development builds only.
+- Changing the leave year start month does not move existing balances: change it before a leave year starts, then review balances (allocations for the new year are credited from its first day).
+- Hourly leave occupies the whole date for overlap checks, so an employee takes at most one hourly or half-day leave per day. Hours are not tracked against a time clock.
+- Comp-off expiry lapses the smaller of the claim and the remaining Compensatory Off balance; leave is not matched to specific claims.
+- Regional holidays match the employee's work location by name (case-insensitive); there is no separate location master list.
+- Encashment is limited to the current leave year and does not compute an amount of money: payroll converts the exported days using its own pay rates.
+- WFH and on-duty requests are full working days only (no half days) and do not block applying for leave on the same dates; the WFH request is rejected only if leave was already requested.
+- Employee import does not update existing employees (rows with an existing code are reported as errors) and creates logins only when `initial_password` is given.
+- The calendar feed covers 90 days back to about 13 months ahead and is cached by calendar apps (often for several hours), so changes may appear late.
+
 
 ## Housekeeping
 - During setup a Maven log file was written to `D:\mvn-deps.log`, outside the project. It is safe to delete.

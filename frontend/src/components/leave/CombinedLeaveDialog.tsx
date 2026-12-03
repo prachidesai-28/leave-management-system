@@ -11,8 +11,9 @@ import { Field, Input, NativeSelect, Skeleton, Textarea } from "../ui/primitives
 import { ChecksList } from "./ApplyLeaveDialog";
 
 interface PartPlan { leaveTypeId: string; code: string; name: string; color: string; days: number; startDate: string | null; endDate: string | null;
-  availableBefore: number; availableAfter: number; valid: boolean; checks: { code: string; status: CheckView["status"]; message: string }[] }
-interface Plan { startDate: string; endDate: string; workingDays: number; plannedDays: number; suggested: boolean; valid: boolean; parts: PartPlan[]; notes: string[] }
+  availableBefore: number; availableAfter: number; valid: boolean; checks: { code: string; status: CheckView["status"]; message: string }[]; paid: boolean }
+interface Plan { startDate: string; endDate: string; workingDays: number; plannedDays: number; suggested: boolean; valid: boolean; parts: PartPlan[]; notes: string[];
+  unpaidDays: number }
 interface Row { leaveTypeId: string; days: number }
 
 /**
@@ -61,14 +62,15 @@ export function CombinedLeaveDialog({ open, onOpenChange }: { open: boolean; onO
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const usable = (types.data ?? []).filter((t) => t.active && !t.medical);
+  const usable = (types.data ?? []).filter((t) => t.active && !t.medical && (!balances.data || balances.data.some((b) => b.leaveTypeId === t.id)));
+  const isPaid = (id: string) => usable.find((t) => t.id === id)?.paid !== false;
   const available = (id: string) => balances.data?.find((b) => b.leaveTypeId === id)?.available;
   const partFor = (id: string) => p?.parts.find((x) => x.leaveTypeId === id);
   const planned = shown.reduce((n, r) => n + (Number(r.days) || 0), 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} className="sm:max-w-2xl" title="Combine leave types"
-      description="Take one continuous break and spread it over several leave types, for example 2 CL + 2 EL + 4 ML."
+      description="Take one continuous break and spread it over several leave types, for example 3 CL + 2 days Leave Without Pay."
       footer={<>
         <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
         <Button loading={submit.isPending} disabled={!p?.valid || shown.length < 2 || submit.isPending} onClick={() => submit.mutate()}>Submit all parts</Button>
@@ -100,7 +102,7 @@ export function CombinedLeaveDialog({ open, onOpenChange }: { open: boolean; onO
                         <NativeSelect id={`cl-t-${i}`} value={r.leaveTypeId} onChange={(e) => edit(shown.map((x, j) => (j === i ? { ...x, leaveTypeId: e.target.value } : x)))}>
                           <option value="">Select…</option>
                           {usable.map((t) => <option key={t.id} value={t.id} disabled={t.id !== r.leaveTypeId && shown.some((x) => x.leaveTypeId === t.id)}>
-                            {t.name} ({t.code}){available(t.id) !== undefined ? ` · ${fmtDays(available(t.id)!)} left` : ""}</option>)}
+                            {t.name} ({t.code}){!t.paid ? " · unpaid" : available(t.id) !== undefined ? ` · ${fmtDays(available(t.id)!)} left` : ""}</option>)}
                         </NativeSelect>
                       </Field>
                       <Field label="Days" htmlFor={`cl-d-${i}`} className="w-24">
@@ -112,7 +114,9 @@ export function CombinedLeaveDialog({ open, onOpenChange }: { open: boolean; onO
                     {pp?.startDate && (
                       <p className="text-[12.5px] text-muted">
                         <span className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ background: pp.color }} />
-                        {fmtDate(pp.startDate, "EEE d MMM")}{pp.endDate !== pp.startDate && ` – ${fmtDate(pp.endDate!, "EEE d MMM")}`} · {pp.code} {fmtDays(pp.availableBefore)} → {fmtDays(pp.availableAfter)} left
+                        {fmtDate(pp.startDate, "EEE d MMM")}{pp.endDate !== pp.startDate && ` – ${fmtDate(pp.endDate!, "EEE d MMM")}`} · {isPaid(r.leaveTypeId)
+                          ? <>{pp.code} {fmtDays(pp.availableBefore)} → {fmtDays(pp.availableAfter)} left</>
+                          : <span className="font-medium text-warning">Unpaid · deducted from salary</span>}
                       </p>
                     )}
                     {failing.length > 0 && <ChecksList checks={failing} />}
@@ -124,6 +128,11 @@ export function CombinedLeaveDialog({ open, onOpenChange }: { open: boolean; onO
               <Button size="sm" variant="secondary" onClick={() => edit([...shown, { leaveTypeId: usable.find((t) => !shown.some((x) => x.leaveTypeId === t.id))?.id ?? "", days: 1 }])}>
                 <Plus /> Add a leave type
               </Button>
+            )}
+            {p.unpaidDays > 0 && (
+              <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-[13px]">
+                <b>{p.unpaidDays} of {p.workingDays} day(s) are unpaid.</b> Your salary for those days is deducted (loss of pay).
+              </p>
             )}
             {p.notes.map((n) => <p key={n} className="text-[12.5px] text-muted">{n}</p>)}
           </>

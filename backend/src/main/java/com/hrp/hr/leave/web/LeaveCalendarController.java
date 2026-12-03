@@ -43,13 +43,18 @@ public class LeaveCalendarController {
                                 String color, LocalDate startDate, LocalDate endDate, DayPortion startPortion, DayPortion endPortion,
                                 String status, boolean own) {}
 
-    public record HolidayView(UUID id, LocalDate date, String name) {}
+    public record HolidayView(UUID id, LocalDate date, String name, String location) {
+        public static HolidayView of(com.hrp.hr.leave.domain.Holiday h) {
+            return new HolidayView(h.getId(), h.getDate(), h.getName(), h.getLocation());
+        }
+    }
 
     public record CalendarView(LocalDate from, LocalDate to, String scope, List<CalendarEntry> entries, List<HolidayView> holidays,
                                List<String> workingDays, String timezone, LocalDate today) {}
 
     public record LeaveTypeView(UUID id, String code, String name, String description, String color, boolean allowHalfDay,
-                                boolean medical, boolean active, long version) {}
+                                boolean medical, boolean active, long version, boolean paid, String eligibleGender,
+                                boolean generalPurpose, boolean allowHourly) {}
 
     @GetMapping("/calendar")
     public CalendarView calendar(@RequestParam(defaultValue = "SELF") LeaveAccess.Scope scope,
@@ -84,7 +89,7 @@ public class LeaveCalendarController {
         var cal = snap.calendar();
         return new CalendarView(from, to, scope.name(), entries,
                 holidays.findByOrganizationIdAndDateBetweenOrderByDate(user.organizationId(), from, to).stream()
-                        .map(h -> new HolidayView(h.getId(), h.getDate(), h.getName())).toList(),
+                        .map(HolidayView::of).toList(),
                 cal.workingDays().stream().sorted().map(Enum::name).toList(), cal.zone().getId(), calendars.today(user.organizationId()));
     }
 
@@ -93,7 +98,7 @@ public class LeaveCalendarController {
         CurrentUser user = users.get();
         int y = year != null ? year : calendars.today(user.organizationId()).getYear();
         return holidays.findByOrganizationIdAndDateBetweenOrderByDate(user.organizationId(), LocalDate.of(y, 1, 1), LocalDate.of(y, 12, 31))
-                .stream().map(h -> new HolidayView(h.getId(), h.getDate(), h.getName())).toList();
+                .stream().map(HolidayView::of).toList();
     }
 
     @GetMapping("/types")
@@ -102,7 +107,8 @@ public class LeaveCalendarController {
         boolean all = user.has(Permissions.LEAVE_CONFIG_MANAGE);
         return types.findByOrganizationIdOrderByCode(user.organizationId()).stream().filter(t -> all || t.isActive())
                 .map(t -> new LeaveTypeView(t.getId(), t.getCode(), t.getName(), t.getDescription(), t.getColor(), t.isAllowHalfDay(),
-                        t.isMedical(), t.isActive(), t.getVersion())).toList();
+                        t.isMedical(), t.isActive(), t.getVersion(), t.isPaid(), t.getEligibleGender(), t.isGeneralPurpose(),
+                        t.isAllowHourly())).toList();
     }
 
     @GetMapping("/staffing")

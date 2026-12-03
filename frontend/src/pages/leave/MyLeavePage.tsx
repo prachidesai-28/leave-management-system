@@ -34,7 +34,7 @@ export function RequestTable({ items, showEmployee }: { items: RequestView[]; sh
               <td className="px-5 py-3"><TypeChip code={r.leaveType.code} color={r.leaveType.color} name={r.leaveType.name} /></td>
               <td className="px-3 py-3">
                 <Link to={`/leave/requests/${r.id}`} className="font-medium hover:text-primary hover:underline">{fmtRange(r.startDate, r.endDate)}</Link>
-                <p className="flex items-center gap-1.5 text-[12px] text-muted">{portionLabel(r.startDate, r.endDate, r.startPortion, r.endPortion)}
+                <p className="flex items-center gap-1.5 text-[12px] text-muted">{portionLabel(r.startDate, r.endDate, r.startPortion, r.endPortion, r.hours)}
                   {r.documentCount > 0 && <span className="inline-flex items-center gap-0.5"><Paperclip className="h-3 w-3" />{r.documentCount}</span>}
                   {r.combinedGroupId && <span className="inline-flex items-center gap-0.5 text-primary" title="Part of a combined leave"><Layers className="h-3 w-3" />Combined</span>}</p>
               </td>

@@ -64,15 +64,22 @@ public class AbsenceIndex {
 
         LocalDate calFrom = filtered.stream().map(LeaveRequest::getStartDate).min(LocalDate::compareTo).orElse(from);
         LocalDate calTo = filtered.stream().map(LeaveRequest::getEndDate).max(LocalDate::compareTo).orElse(to);
-        WorkingCalendar cal = calendars.calendar(orgId, calFrom.isBefore(from) ? calFrom : from, calTo.isAfter(to) ? calTo : to);
+        LocalDate windowFrom = calFrom.isBefore(from) ? calFrom : from;
+        LocalDate windowTo = calTo.isAfter(to) ? calTo : to;
+        Map<String, WorkingCalendar> byLocation = new HashMap<>();
 
         Map<UUID, Boolean> countNonWorking = new HashMap<>();
         List<AbsenceDay> days = new ArrayList<>();
         for (LeaveRequest r : filtered) {
             boolean cnw = r.getPolicyId() != null && countNonWorking.computeIfAbsent(r.getPolicyId(),
                     id -> policies.findById(id).map(LeavePolicy::isCountNonWorkingDays).orElse(false));
-            LeaveCalculator.Calculation calc = LeaveCalculator.calculate(r.getStartDate(), r.getEndDate(), r.getStartPortion(),
-                    r.getEndPortion(), cal, cnw);
+            EmployeeRef who = employees.get(r.getEmployeeId());
+            String location = who == null || who.location() == null ? "" : who.location().trim().toLowerCase(java.util.Locale.ROOT);
+            WorkingCalendar cal = byLocation.computeIfAbsent(location,
+                    l -> calendars.calendar(orgId, windowFrom, windowTo, l.isEmpty() ? null : l));
+            LeaveCalculator.Calculation calc = r.getHours() != null
+                    ? LeaveCalculator.hourly(r.getStartDate(), r.getChargeableDays(), cal, cnw)
+                    : LeaveCalculator.calculate(r.getStartDate(), r.getEndDate(), r.getStartPortion(), r.getEndPortion(), cal, cnw);
             for (LeaveCalculator.DayCharge d : calc.days()) {
                 if (d.date().isBefore(from) || d.date().isAfter(to) || d.charged().signum() == 0) continue;
                 days.add(new AbsenceDay(r, employees.get(r.getEmployeeId()), typeMap.get(r.getLeaveTypeId()), d.date(), d.charged(),

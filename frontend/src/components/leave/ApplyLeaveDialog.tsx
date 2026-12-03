@@ -17,7 +17,8 @@ const schema = z.object({
   leaveTypeId: z.string().min(1, "Choose a leave type"),
   startDate: z.string().min(1, "Choose a start date"),
   endDate: z.string().min(1, "Choose an end date"),
-  dayMode: z.enum(["FULL", "FIRST_HALF", "SECOND_HALF", "CUSTOM"]),
+  dayMode: z.enum(["FULL", "FIRST_HALF", "SECOND_HALF", "HOURS", "CUSTOM"]),
+  hours: z.string().optional(),
   startPortion: z.enum(["FULL", "SECOND_HALF"]),
   endPortion: z.enum(["FULL", "FIRST_HALF"]),
   reason: z.string().max(1000, "Keep the reason under 1000 characters").optional(),
@@ -25,9 +26,14 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>;
 
+/** Hours for hourly (short) leave on one day, else null. */
+function hoursOf(v: FormValues): number | null {
+  return v.startDate === v.endDate && v.dayMode === "HOURS" && v.hours ? Number(v.hours) : null;
+}
+
 function portions(v: FormValues) {
   if (v.startDate === v.endDate) {
-    const p = v.dayMode === "CUSTOM" ? "FULL" : v.dayMode;
+    const p = v.dayMode === "CUSTOM" || v.dayMode === "HOURS" ? "FULL" : v.dayMode;
     return { startPortion: p, endPortion: p };
   }
   return { startPortion: v.startPortion, endPortion: v.endPortion };
@@ -61,7 +67,7 @@ export function ApplyLeaveDialog({ open, onOpenChange, defaultTypeId }: { open: 
 
   const { register, handleSubmit, control, reset, formState: { errors, isDirty } } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { leaveTypeId: defaultTypeId ?? "", startDate: "", endDate: "", dayMode: "FULL", startPortion: "FULL", endPortion: "FULL", reason: "" },
+    defaultValues: { leaveTypeId: defaultTypeId ?? "", startDate: "", endDate: "", dayMode: "FULL", hours: "2", startPortion: "FULL", endPortion: "FULL", reason: "" },
   });
   const values = useWatch({ control }) as FormValues;
 
@@ -69,13 +75,13 @@ export function ApplyLeaveDialog({ open, onOpenChange, defaultTypeId }: { open: 
     if (open) {
       idempotencyKey.current = newIdempotencyKey();
       setServerChecks(null);
-      reset({ leaveTypeId: defaultTypeId ?? "", startDate: "", endDate: "", dayMode: "FULL", startPortion: "FULL", endPortion: "FULL", reason: "" });
+      reset({ leaveTypeId: defaultTypeId ?? "", startDate: "", endDate: "", dayMode: "FULL", hours: "2", startPortion: "FULL", endPortion: "FULL", reason: "" });
     }
   }, [open, defaultTypeId, reset]);
 
   const ready = !!values.leaveTypeId && !!values.startDate && !!values.endDate && values.endDate >= values.startDate;
-  const previewBody = useMemo(() => ready ? { leaveTypeId: values.leaveTypeId, startDate: values.startDate, endDate: values.endDate, ...portions(values) } : null,
-    [ready, values.leaveTypeId, values.startDate, values.endDate, values.dayMode, values.startPortion, values.endPortion]); // eslint-disable-line
+  const previewBody = useMemo(() => ready ? { leaveTypeId: values.leaveTypeId, startDate: values.startDate, endDate: values.endDate, ...portions(values), hours: hoursOf(values) } : null,
+    [ready, values.leaveTypeId, values.startDate, values.endDate, values.dayMode, values.hours, values.startPortion, values.endPortion]); // eslint-disable-line
   const [debounced, setDebounced] = useState(previewBody);
   useEffect(() => { const t = setTimeout(() => setDebounced(previewBody), 250); return () => clearTimeout(t); }, [previewBody]);
 
@@ -90,7 +96,7 @@ export function ApplyLeaveDialog({ open, onOpenChange, defaultTypeId }: { open: 
     mutationFn: ({ v, draft }: { v: FormValues; draft: boolean }) => api<RequestView>(`/leave/requests${draft ? "?draft=true" : ""}`, {
       method: "POST",
       headers: draft ? {} : { "Idempotency-Key": idempotencyKey.current },
-      body: { leaveTypeId: v.leaveTypeId, startDate: v.startDate, endDate: v.endDate, ...portions(v), reason: v.reason || null },
+      body: { leaveTypeId: v.leaveTypeId, startDate: v.startDate, endDate: v.endDate, ...portions(v), hours: hoursOf(v), reason: v.reason || null },
     }),
     onSuccess: (r, { draft }) => {
       toast.success(draft ? "Draft saved" : `Request submitted — ${fmtDays(r.chargeableDays)} day(s) pending approval`);
@@ -131,7 +137,8 @@ export function ApplyLeaveDialog({ open, onOpenChange, defaultTypeId }: { open: 
           <Field label="Leave type" htmlFor="leaveTypeId" error={errors.leaveTypeId?.message}>
             <NativeSelect id="leaveTypeId" aria-invalid={!!errors.leaveTypeId} {...register("leaveTypeId")}>
               <option value="">Select…</option>
-              {types.data?.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
+              {types.data?.filter((t) => !balances.data || balances.data.some((b) => b.leaveTypeId === t.id))
+                .map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code}){t.paid ? "" : " · unpaid"}</option>)}
             </NativeSelect>
           </Field>
           <div className="grid grid-cols-2 gap-3">
@@ -142,19 +149,25 @@ export function ApplyLeaveDialog({ open, onOpenChange, defaultTypeId }: { open: 
               <Input id="endDate" type="date" min={values.startDate || undefined} aria-invalid={!!errors.endDate} {...register("endDate")} />
             </Field>
           </div>
-          {selectedType?.allowHalfDay !== false && values.startDate && values.endDate && (
+          {(selectedType?.allowHalfDay !== false || (singleDay && selectedType?.allowHourly)) && values.startDate && values.endDate && (
             singleDay ? (
               <fieldset>
                 <legend className="mb-1.5 text-[13px] font-medium">Duration</legend>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["FULL", "FIRST_HALF", "SECOND_HALF"] as const).map((m) => (
+                <div className={cn("grid gap-2", selectedType?.allowHourly ? "grid-cols-4" : "grid-cols-3")}>
+                  {(["FULL", "FIRST_HALF", "SECOND_HALF", "HOURS"] as const)
+                    .filter((m) => m === "FULL" || (m === "HOURS" ? !!selectedType?.allowHourly : selectedType?.allowHalfDay !== false)).map((m) => (
                     <label key={m} className={cn("cursor-pointer rounded-lg border px-3 py-2 text-center text-[12.5px] transition-colors",
                       values.dayMode === m ? "border-primary bg-primary-soft text-primary" : "border-border hover:bg-surface-2")}>
                       <input type="radio" value={m} className="sr-only" {...register("dayMode")} />
-                      {m === "FULL" ? "Full day" : m === "FIRST_HALF" ? "First half" : "Second half"}
+                      {m === "FULL" ? "Full day" : m === "FIRST_HALF" ? "First half" : m === "SECOND_HALF" ? "Second half" : "By the hour"}
                     </label>
                   ))}
                 </div>
+                {values.dayMode === "HOURS" && (
+                  <Field label="Hours" htmlFor="hours" className="mt-3 w-40" hint="In steps of 0.5">
+                    <Input id="hours" type="number" min={0.5} step={0.5} {...register("hours")} />
+                  </Field>
+                )}
               </fieldset>
             ) : (
               <div className="grid grid-cols-2 gap-3">
@@ -183,7 +196,14 @@ export function ApplyLeaveDialog({ open, onOpenChange, defaultTypeId }: { open: 
             )}
             {ev && ev.nonWorkingDaysExcluded > 0 && <p className="text-[12px] text-muted">{ev.nonWorkingDaysExcluded} weekend/holiday day(s) not charged</p>}
           </div>
-          {balance && (
+          {balance && !balance.paid && (
+            <div className="border-t border-border pt-3">
+              <p className="text-[12px] text-muted">{balance.leaveTypeCode} is unpaid</p>
+              <p className="text-[13px] font-medium text-warning">These days are deducted from salary.</p>
+              <p className="text-[11px] text-subtle">{fmtDays(Number(balance.consumed) + Number(balance.reserved))} unpaid day(s) taken or pending this year</p>
+            </div>
+          )}
+          {balance && balance.paid && (
             <div className="border-t border-border pt-3">
               <p className="text-[12px] text-muted">{balance.leaveTypeCode} available</p>
               <p className="text-[15px] font-medium tabular-nums">
@@ -198,6 +218,9 @@ export function ApplyLeaveDialog({ open, onOpenChange, defaultTypeId }: { open: 
             {checks.length > 0 && (
               <motion.div key="checks" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="border-t border-border pt-3">
                 <ChecksList checks={checks} />
+                {checks.some((c) => c.code === "SUFFICIENT_BALANCE" && c.status === "FAIL") && (
+                  <p className="mt-2 text-[12px] text-muted">Not enough balance? Use <b>Combine leave types</b> to take the rest as Leave Without Pay.</p>
+                )}
               </motion.div>
             )}
           </AnimatePresence>

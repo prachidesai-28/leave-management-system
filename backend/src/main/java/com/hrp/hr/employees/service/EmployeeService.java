@@ -49,7 +49,20 @@ public class EmployeeService {
 
     public record EmployeeInput(String employeeCode, String firstName, String lastName, String email, String jobTitle,
                                 UUID departmentId, UUID managerId, LocalDate joinDate, LocalDate exitDate,
-                                String initialPassword) {}
+                                String initialPassword, String gender, String location) {
+        public EmployeeInput(String employeeCode, String firstName, String lastName, String email, String jobTitle,
+                             UUID departmentId, UUID managerId, LocalDate joinDate, LocalDate exitDate,
+                             String initialPassword, String gender) {
+            this(employeeCode, firstName, lastName, email, jobTitle, departmentId, managerId, joinDate, exitDate, initialPassword, gender, null);
+        }
+    }
+
+    private static String gender(String g) {
+        if (g == null || g.isBlank()) return null;
+        String v = g.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!Set.of("FEMALE", "MALE", "OTHER").contains(v)) throw ApiException.badRequest("INVALID_GENDER", "Gender must be FEMALE, MALE or OTHER");
+        return v;
+    }
 
     /** Visibility: self always; own HR department with employee.team.read; whole organization with employee.org.read. */
     @Transactional(readOnly = true)
@@ -95,6 +108,8 @@ public class EmployeeService {
         EmployeeProfile e = new EmployeeProfile(org, in.employeeCode().trim(), in.firstName().trim(), in.lastName().trim(),
                 in.email().trim(), in.joinDate());
         e.setJobTitle(blankToNull(in.jobTitle()));
+        e.setGender(gender(in.gender()));
+        e.setWorkLocation(blankToNull(in.location()));
         e.setDepartmentId(in.departmentId());
         e.setManagerId(in.managerId());
         e.setExitDate(in.exitDate());
@@ -132,6 +147,8 @@ public class EmployeeService {
         e.setLastName(in.lastName().trim());
         e.setEmail(in.email().trim());
         e.setJobTitle(blankToNull(in.jobTitle()));
+        e.setGender(gender(in.gender()));
+        e.setWorkLocation(blankToNull(in.location()));
         e.setDepartmentId(in.departmentId());
         e.setManagerId(in.managerId());
         e.setJoinDate(in.joinDate());

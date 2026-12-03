@@ -13,6 +13,7 @@ import { Card, CardHeader, ErrorState, Skeleton, Textarea } from "@/components/u
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { StatusBadge, TypeChip, portionLabel } from "@/components/StatusBadge";
 import { ReviewPanel } from "@/components/leave/ReviewPanel";
+import { ApprovalProgress } from "@/components/leave/Approvals";
 
 export function RequestDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -53,7 +54,8 @@ export function RequestDetailPage() {
         <div>
           <div className="flex items-center gap-2"><TypeChip code={r.leaveType.code} color={r.leaveType.color} name={r.leaveType.name} /><StatusBadge status={r.status} /></div>
           <h1 className="mt-1.5 text-[22px] font-semibold tracking-tight">{fmtRange(r.startDate, r.endDate)}</h1>
-          <p className="text-sm text-muted">{r.employee?.name} · {r.leaveType.name} · {fmtDays(r.chargeableDays)} chargeable day(s) · {portionLabel(r.startDate, r.endDate, r.startPortion, r.endPortion)}</p>
+          <p className="text-sm text-muted">{r.employee?.name} · {r.leaveType.name} · {fmtDays(r.chargeableDays)} chargeable day(s) · {portionLabel(r.startDate, r.endDate, r.startPortion, r.endPortion, r.hours)}</p>
+          {r.status !== "DRAFT" && <ApprovalProgress r={r} className="mt-2" />}
         </div>
         <div className="flex flex-wrap gap-2">
           {can("SUBMIT") && <Button onClick={() => setAction("submit")}>Submit</Button>}

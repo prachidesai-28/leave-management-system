@@ -61,6 +61,11 @@ public class LeaveModule implements HrModule {
         nav.add(new NavigationEntry("calendar", "Calendar", "/leave/calendar", "CalendarDays", "Workspace", 30,
                 List.of(Permissions.LEAVE_SELF, Permissions.LEAVE_CALENDAR_TEAM, Permissions.LEAVE_CALENDAR_ORG)));
         nav.add(new NavigationEntry("policies", "Leave policies", "/leave/policies", "BookOpen", "Workspace", 35, List.of(Permissions.LEAVE_SELF)));
+        nav.add(new NavigationEntry("comp-off", "Comp-off", "/leave/comp-off", "CalendarPlus", "Workspace", 32, List.of(Permissions.LEAVE_SELF)));
+        nav.add(new NavigationEntry("work", "WFH & on duty", "/leave/work", "House", "Workspace", 31, List.of(Permissions.LEAVE_SELF)));
+        nav.add(new NavigationEntry("encashment", "Encashment", "/leave/encashment", "Banknote", "Workspace", 33, List.of(Permissions.LEAVE_SELF)));
+        nav.add(new NavigationEntry("import", "Import data", "/hr/import", "Upload", "Organization", 540,
+                List.of(Permissions.EMPLOYEE_MANAGE, Permissions.LEAVE_BALANCE_ADJUST)));
         nav.add(new NavigationEntry("approvals", "Approve requests", "/leave/approvals", "Inbox", "Manage", 100,
                 List.of(Permissions.LEAVE_TEAM_DECIDE, Permissions.LEAVE_ORG_DECIDE)));
         nav.add(new NavigationEntry("staffing", "Coverage", "/leave/staffing", "UsersRound", "Manage", 110,

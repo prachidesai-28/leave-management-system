@@ -31,19 +31,21 @@ public class LeaveJobs {
     private final BalanceLedgerService ledger;
     private final LeaveExceptionService exceptions;
     private final CalendarService calendars;
+    private final CompOffService compOff;
     private final ModuleStateService modules;
     private final TransactionTemplate tx;
     private final boolean enabled;
 
     public LeaveJobs(OrganizationRepository organizations, EmployeeDirectory directory, LeaveTypeRepository types,
                      BalanceLedgerService ledger, LeaveExceptionService exceptions, CalendarService calendars,
-                     ModuleStateService modules, PlatformTransactionManager txManager, @Value("${hrp.jobs.enabled:true}") boolean enabled) {
+                     ModuleStateService modules, PlatformTransactionManager txManager, CompOffService compOff, @Value("${hrp.jobs.enabled:true}") boolean enabled) {
         this.organizations = organizations;
         this.directory = directory;
         this.types = types;
         this.ledger = ledger;
         this.exceptions = exceptions;
         this.calendars = calendars;
+        this.compOff = compOff;
         this.modules = modules;
         this.tx = new TransactionTemplate(txManager);
         this.enabled = enabled;
@@ -53,7 +55,14 @@ public class LeaveJobs {
     @Scheduled(cron = "0 15 1 * * *")
     public void accrueAll() {
         if (!enabled || !modules.isActive(LeaveModule.ID)) return;
-        for (Organization org : organizations.findAll()) runAccruals(org.getId());
+        for (Organization org : organizations.findAll()) {
+            runAccruals(org.getId());
+            try {
+                compOff.expire(org.getId());
+            } catch (RuntimeException ex) {
+                log.error("Comp-off expiry failed for org {}: {}", org.getId(), ex.getMessage());
+            }
+        }
     }
 
     public int runAccruals(java.util.UUID orgId) {
@@ -64,7 +73,7 @@ public class LeaveJobs {
                 tx.executeWithoutResult(s -> {
                     ledger.lockEmployee(e.id());
                     for (LeaveType t : types.findByOrganizationIdAndActiveTrueOrderByCode(orgId)) {
-                        ledger.ensureAllocations(orgId, e, t, today.getYear(), today);
+                        ledger.ensureAllocations(orgId, e, t, calendars.leaveYear(orgId).of(today), today);
                     }
                 });
                 processed++;

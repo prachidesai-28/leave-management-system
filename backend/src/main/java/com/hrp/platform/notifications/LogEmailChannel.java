@@ -16,8 +16,10 @@ public class LogEmailChannel implements NotificationChannel {
     private static final Logger log = LoggerFactory.getLogger(LogEmailChannel.class);
     private final boolean enabled;
 
-    public LogEmailChannel(@Value("${hrp.notifications.email-log.enabled:true}") boolean enabled) {
-        this.enabled = enabled;
+    public LogEmailChannel(@Value("${hrp.notifications.email-log.enabled:true}") boolean enabled,
+                           @Value("${hrp.mail.host:}") String smtpHost) {
+        // Real email replaces the development log once SMTP is configured.
+        this.enabled = enabled && (smtpHost == null || smtpHost.isBlank());
     }
 
     @Override

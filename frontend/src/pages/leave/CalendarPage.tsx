@@ -10,6 +10,7 @@ import type { CalendarView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, ErrorState, PageHeader, Switch } from "@/components/ui/primitives";
+import { CalendarSubscribeButton } from "@/components/leave/CalendarSubscribeDialog";
 
 export function CalendarPage() {
   const { can } = useAuth();
@@ -41,7 +42,8 @@ export function CalendarPage() {
   return (
     <>
       <PageHeader title="Calendar" description={q.data ? `Times in ${q.data.timezone}. Pending requests are shown striped.` : " "}
-        actions={
+        actions={<div className="flex flex-wrap items-center gap-2">
+          <CalendarSubscribeButton />
           <div role="tablist" aria-label="Calendar scope" className="flex rounded-lg border border-border bg-surface p-0.5">
             {scopes.map((s) => (
               <button key={s.id} role="tab" aria-selected={scope === s.id} onClick={() => setParams({ scope: s.id })}
@@ -51,7 +53,7 @@ export function CalendarPage() {
               </button>
             ))}
           </div>
-        } />
+        </div>} />
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
           <Button variant="ghost" size="icon" onClick={() => go(-1)} aria-label="Previous month"><ChevronLeft /></Button>

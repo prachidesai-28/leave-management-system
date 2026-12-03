@@ -1,11 +1,11 @@
 import {
-  BarChart3, Blocks, BookOpen, Bot, CalendarCheck, CalendarDays, Circle, Inbox, LayoutDashboard, Plug, Scale, ScrollText,
+  Banknote, BarChart3, Blocks, BookOpen, Bot, CalendarCheck, CalendarDays, CalendarPlus, Circle, House, Inbox, Upload, LayoutDashboard, Plug, Scale, ScrollText,
   Settings2, ShieldAlert, Sparkles, UserCog, Users, UsersRound, type LucideIcon,
 } from "lucide-react";
 
 /** Allowlist mapping of icon names sent by module navigation descriptors. */
 const icons: Record<string, LucideIcon> = {
-  BarChart3, Blocks, BookOpen, Bot, CalendarCheck, CalendarDays, Inbox, LayoutDashboard, Plug, Scale, ScrollText, Settings2,
+  Banknote, BarChart3, Blocks, BookOpen, Bot, CalendarCheck, CalendarDays, CalendarPlus, House, Inbox, Upload, LayoutDashboard, Plug, Scale, ScrollText, Settings2,
   ShieldAlert, Sparkles, UserCog, Users, UsersRound,
 };
 

@@ -29,10 +29,12 @@ public class LeaveReviewService {
     private final AbsenceIndex absences;
     private final LeaveAccess access;
     private final EmployeeDirectory directory;
+    private final com.hrp.hr.leave.engine.CalendarService calendars;
 
     public LeaveReviewService(LeaveRequestRepository requests, LeaveTypeRepository types, LeaveDocumentRepository documents,
                               LeaveValidationService validation, StaffingConflictService staffing, AbsenceIndex absences,
-                              LeaveAccess access, EmployeeDirectory directory) {
+                              LeaveAccess access, EmployeeDirectory directory, com.hrp.hr.leave.engine.CalendarService calendars) {
+        this.calendars = calendars;
         this.requests = requests;
         this.types = types;
         this.documents = documents;
@@ -62,17 +64,18 @@ public class LeaveReviewService {
         EmployeeRef emp = directory.find(user.organizationId(), r.getEmployeeId()).orElseThrow();
         boolean docs = documents.countByLeaveRequestId(r.getId()) > 0;
         LeaveValidationService.Evaluation eval = validation.evaluate(user.organizationId(), emp, type, r.getStartDate(), r.getEndDate(),
-                r.getStartPortion(), r.getEndPortion(), r.getId(), docs, LeaveValidationService.Mode.APPROVAL);
+                r.getStartPortion(), r.getEndPortion(), r.getHours(), r.getId(), docs, LeaveValidationService.Mode.APPROVAL);
 
         List<String> missing = new ArrayList<>();
         if (eval.documentRequired() && !docs) missing.add("Required supporting document has not been attached");
         if (r.getReason() == null && !type.isMedical()) missing.add("No reason was provided (optional under current policy)");
         if (emp.managerId() == null) missing.add("Employee has no assigned manager");
 
-        int year = r.getStartDate().getYear();
+        com.hrp.hr.leave.engine.LeaveYear ly = calendars.leaveYear(user.organizationId());
+        int year = ly.of(r.getStartDate());
         Map<String, BigDecimal> history = new LinkedHashMap<>();
         AbsenceIndex.Snapshot snap = absences.load(user.organizationId(), Optional.of(Set.of(emp.id())), List.of(LeaveStatus.APPROVED),
-                LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31), null, null);
+                ly.start(year), ly.end(year), null, null);
         boolean medicalVisible = user.has(Permissions.LEAVE_MEDICAL_READ);
         for (AbsenceIndex.AbsenceDay d : snap.days()) {
             if (d.type().isMedical() && !medicalVisible) continue;

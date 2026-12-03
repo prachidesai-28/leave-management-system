@@ -47,7 +47,9 @@ export function PoliciesPage() {
         {types.data?.filter((t) => t.active).map((t) => (
           <Card key={t.id}>
             <CardHeader title={<span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: t.color }} />{t.name} ({t.code})</span>}
-              description={t.description ?? undefined} action={t.medical ? <Badge>Medical</Badge> : undefined} />
+              description={t.description ?? undefined} action={(t.medical || !t.paid || t.eligibleGender !== "ANY") ? <span className="flex gap-1">
+                {t.medical && <Badge>Medical</Badge>}{!t.paid && <Badge>Unpaid</Badge>}
+                {t.eligibleGender === "FEMALE" && <Badge>Women</Badge>}{t.eligibleGender === "MALE" && <Badge>Men</Badge>}</span> : !t.generalPurpose ? <Badge>Special</Badge> : undefined} />
             <RulesTable type={t} />
           </Card>
         ))}

@@ -43,7 +43,9 @@ public class LeaveConfigController {
 
     public record TypeRequest(@NotBlank @Size(max = 10) @Pattern(regexp = "^[A-Za-z0-9]+$") String code,
                               @NotBlank @Size(max = 100) String name, @Size(max = 500) String description,
-                              @Size(max = 20) String color, boolean allowHalfDay, boolean medical, boolean active, Long version) {}
+                              @Size(max = 20) String color, boolean allowHalfDay, boolean medical, boolean active, Long version,
+                              Boolean paid, @Pattern(regexp = "^(ANY|FEMALE|MALE)?$") String eligibleGender, Boolean generalPurpose,
+                              Boolean allowHourly) {}
 
     public record PolicyRequest(@NotNull LocalDate effectiveFrom, @NotNull @DecimalMin("0") @DecimalMax("366") BigDecimal annualAllocation,
                                 @NotNull AccrualMethod accrualMethod, boolean prorateOnJoin,
@@ -62,16 +64,24 @@ public class LeaveConfigController {
     public record PolicyView(UUID id, UUID leaveTypeId, int versionNo, LocalDate effectiveFrom, LocalDate effectiveTo,
                              LeavePolicy.Rules rules, Instant createdAt) {}
 
-    public record HolidayRequest(@NotNull LocalDate date, @NotBlank @Size(max = 150) String name) {}
+    public record HolidayRequest(@NotNull LocalDate date, @NotBlank @Size(max = 150) String name, @Size(max = 60) String location) {}
 
     public record CalendarRequest(@NotEmpty Set<DayOfWeek> workingDays, @NotBlank String timezone, long version) {}
 
     public record CalendarSettingsView(List<String> workingDays, String timezone, long version) {}
 
     public record SettingsRequest(@Min(1) @Max(720) int approvalSlaHours, @NotNull @DecimalMin("0.5") BigDecimal largeAdjustmentThreshold,
-                                  @Min(1024) @Max(6291456) int maxDocumentBytes, long version) {}
+                                  @Min(1024) @Max(6291456) int maxDocumentBytes, long version,
+                                  @Min(1) @Max(12) Integer leaveYearStartMonth, @DecimalMin("1") @DecimalMax("24") BigDecimal hoursPerDay,
+                                  @Min(7) @Max(366) Integer compOffExpiryDays) {}
 
-    public record SettingsView(int approvalSlaHours, BigDecimal largeAdjustmentThreshold, int maxDocumentBytes, long version) {}
+    public record SettingsView(int approvalSlaHours, BigDecimal largeAdjustmentThreshold, int maxDocumentBytes, long version,
+                               int leaveYearStartMonth, BigDecimal hoursPerDay, int compOffExpiryDays) {
+        static SettingsView of(LeaveSettings s) {
+            return new SettingsView(s.getApprovalSlaHours(), s.getLargeAdjustmentThreshold(), s.getMaxDocumentBytes(), s.getVersion(),
+                    s.getLeaveYearStartMonth(), s.getHoursPerDay(), s.getCompOffExpiryDays());
+        }
+    }
 
     public record StaffingRuleRequest(UUID departmentId, @NotNull @DecimalMin("1") @DecimalMax("100") BigDecimal maxAbsentPercent,
                                       @Min(0) Integer minPresent, boolean active) {}
@@ -114,8 +124,8 @@ public class LeaveConfigController {
     @PostMapping("/holidays")
     @ResponseStatus(HttpStatus.CREATED)
     public LeaveCalendarController.HolidayView addHoliday(@Valid @RequestBody HolidayRequest body) {
-        Holiday h = config.addHoliday(users.require(Permissions.LEAVE_CONFIG_MANAGE), body.date(), body.name(), false);
-        return new LeaveCalendarController.HolidayView(h.getId(), h.getDate(), h.getName());
+        Holiday h = config.addHoliday(users.require(Permissions.LEAVE_CONFIG_MANAGE), body.date(), body.name(), body.location(), false);
+        return LeaveCalendarController.HolidayView.of(h);
     }
 
     @DeleteMapping("/holidays/{id}")
@@ -142,15 +152,18 @@ public class LeaveConfigController {
     @GetMapping("/settings")
     public SettingsView settings() {
         CurrentUser user = users.require(Permissions.LEAVE_CONFIG_MANAGE);
-        LeaveSettings s = config.settings(user.organizationId());
-        return new SettingsView(s.getApprovalSlaHours(), s.getLargeAdjustmentThreshold(), s.getMaxDocumentBytes(), s.getVersion());
+        return SettingsView.of(config.settings(user.organizationId()));
     }
 
     @PutMapping("/settings")
     public SettingsView updateSettings(@Valid @RequestBody SettingsRequest body) {
-        LeaveSettings s = config.updateSettings(users.require(Permissions.LEAVE_CONFIG_MANAGE), body.approvalSlaHours(),
-                body.largeAdjustmentThreshold(), body.maxDocumentBytes(), body.version());
-        return new SettingsView(s.getApprovalSlaHours(), s.getLargeAdjustmentThreshold(), s.getMaxDocumentBytes(), s.getVersion());
+        CurrentUser user = users.require(Permissions.LEAVE_CONFIG_MANAGE);
+        LeaveSettings current = config.settings(user.organizationId());
+        LeaveSettings s = config.updateSettings(user, body.approvalSlaHours(), body.largeAdjustmentThreshold(), body.maxDocumentBytes(),
+                body.leaveYearStartMonth() != null ? body.leaveYearStartMonth() : current.getLeaveYearStartMonth(),
+                body.hoursPerDay() != null ? body.hoursPerDay() : current.getHoursPerDay(),
+                body.compOffExpiryDays() != null ? body.compOffExpiryDays() : current.getCompOffExpiryDays(), body.version());
+        return SettingsView.of(s);
     }
 
     // ------------------------------------------------------------ staffing rules
@@ -187,12 +200,15 @@ public class LeaveConfigController {
     }
 
     private static LeaveConfigService.LeaveTypeInput toInput(TypeRequest b) {
-        return new LeaveConfigService.LeaveTypeInput(b.code(), b.name(), b.description(), b.color(), b.allowHalfDay(), b.medical(), b.active());
+        return new LeaveConfigService.LeaveTypeInput(b.code(), b.name(), b.description(), b.color(), b.allowHalfDay(), b.medical(), b.active(),
+                b.paid() == null || b.paid(), b.eligibleGender(), b.generalPurpose() == null || b.generalPurpose(),
+                b.allowHourly() != null && b.allowHourly());
     }
 
     private static LeaveCalendarController.LeaveTypeView typeView(LeaveType t) {
         return new LeaveCalendarController.LeaveTypeView(t.getId(), t.getCode(), t.getName(), t.getDescription(), t.getColor(),
-                t.isAllowHalfDay(), t.isMedical(), t.isActive(), t.getVersion());
+                t.isAllowHalfDay(), t.isMedical(), t.isActive(), t.getVersion(), t.isPaid(), t.getEligibleGender(), t.isGeneralPurpose(),
+                t.isAllowHourly());
     }
 
     static PolicyView policyView(LeavePolicy p) {

@@ -6,6 +6,7 @@ import com.hrp.hr.leave.LeaveModule;
 import com.hrp.hr.leave.domain.*;
 import com.hrp.hr.leave.engine.CalendarService;
 import com.hrp.hr.leave.engine.LeaveCalculator;
+import com.hrp.hr.leave.engine.LeaveYear;
 import com.hrp.hr.leave.service.LeaveValidationService.Evaluation;
 import com.hrp.hr.leave.service.LeaveValidationService.Mode;
 import com.hrp.platform.audit.AuditService;
@@ -48,6 +49,10 @@ public class LeaveRequestService {
     private final AuditService audit;
     private final EntityManager em;
     private final Clock clock;
+    private ApprovalRouting routing;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRouting(ApprovalRouting routing) { this.routing = routing; }
 
     public LeaveRequestService(LeaveRequestRepository requests, LeaveTypeRepository types, ApprovalDecisionRepository decisions,
                                LeaveDocumentRepository documents, LeaveBalanceTransactionRepository ledgerRepo,
@@ -73,8 +78,14 @@ public class LeaveRequestService {
         this.clock = clock;
     }
 
+    /** @param hours set for hourly (short) leave on one day; null for day-based leave */
     public record RequestInput(UUID leaveTypeId, LocalDate startDate, LocalDate endDate, DayPortion startPortion,
-                               DayPortion endPortion, String reason) {}
+                               DayPortion endPortion, String reason, BigDecimal hours) {
+        public RequestInput(UUID leaveTypeId, LocalDate startDate, LocalDate endDate, DayPortion startPortion,
+                            DayPortion endPortion, String reason) {
+            this(leaveTypeId, startDate, endDate, startPortion, endPortion, reason, null);
+        }
+    }
 
     // ---------------------------------------------------------------- preview
 
@@ -84,7 +95,7 @@ public class LeaveRequestService {
         LeaveType type = type(user, in.leaveTypeId());
         boolean docs = existingRequestId != null && documents.countByLeaveRequestId(existingRequestId) > 0;
         return validation.evaluate(user.organizationId(), emp, type, in.startDate(), in.endDate(),
-                portion(in.startPortion()), portion(in.endPortion()), existingRequestId, docs, Mode.PREVIEW);
+                portion(in.startPortion()), portion(in.endPortion()), in.hours(), existingRequestId, docs, Mode.PREVIEW);
     }
 
     // ---------------------------------------------------------------- drafts
@@ -97,6 +108,7 @@ public class LeaveRequestService {
                 .ifPresent(m -> { throw ApiException.badRequest("INVALID_DATES", m); });
         LeaveRequest r = new LeaveRequest(user.organizationId(), emp.id(), type.getId(), in.startDate(), in.endDate(),
                 portion(in.startPortion()), portion(in.endPortion()), clean(in.reason()), null, clock.instant());
+        r.setHours(in.hours());
         requests.save(r);
         audit.record(user, "leave.request.draft_saved", "leave_request", r.getId(), Map.of());
         return r;
@@ -111,6 +123,7 @@ public class LeaveRequestService {
                 .ifPresent(m -> { throw ApiException.badRequest("INVALID_DATES", m); });
         r.updateDraft(type.getId(), in.startDate(), in.endDate(), portion(in.startPortion()), portion(in.endPortion()),
                 clean(in.reason()), clock.instant());
+        r.setHours(in.hours());
         return requests.save(r);
     }
 
@@ -137,6 +150,7 @@ public class LeaveRequestService {
         LeaveType type = type(user, in.leaveTypeId());
         LeaveRequest r = new LeaveRequest(user.organizationId(), emp.id(), type.getId(), in.startDate(), in.endDate(),
                 portion(in.startPortion()), portion(in.endPortion()), clean(in.reason()), key, clock.instant());
+        r.setHours(in.hours());
         return doSubmit(user, emp, type, r, LeaveStatus.DRAFT);
     }
 
@@ -156,15 +170,16 @@ public class LeaveRequestService {
     private LeaveRequest doSubmit(CurrentUser user, EmployeeRef emp, LeaveType type, LeaveRequest r, LeaveStatus from) {
         boolean docs = documents.countByLeaveRequestId(r.getId()) > 0;
         Evaluation eval = validation.evaluate(user.organizationId(), emp, type, r.getStartDate(), r.getEndDate(),
-                r.getStartPortion(), r.getEndPortion(), r.getId(), docs, Mode.SUBMIT);
+                r.getStartPortion(), r.getEndPortion(), r.getHours(), r.getId(), docs, Mode.SUBMIT);
         if (!eval.valid()) throw validationFailed(eval);
         r.setCalculation(eval.policy().getId(), eval.calculation().chargeableDays(), stringKeys(eval.calculation().byYear()));
         r.transitionTo(LeaveStatus.PENDING, clock.instant());
+        r.startApproval(ApprovalRouting.encode(routing.resolveChain(user.organizationId(), emp, r.getChargeableDays())));
         requests.save(r);
         if (eval.policy().isReservePending()) {
             for (Map.Entry<Integer, BigDecimal> e : eval.calculation().byYear().entrySet()) {
                 LeaveBalance b = ledger.lock(user.organizationId(), emp.id(), type.getId(), e.getKey());
-                ledger.post(b, TxType.RESERVATION, e.getValue(), firstChargedDate(eval.calculation(), e.getKey()), r.getId(),
+                ledger.post(b, TxType.RESERVATION, e.getValue(), firstChargedDate(eval.calculation(), e.getKey(), calendars.leaveYear(r.getOrganizationId())), r.getId(),
                         "Reserved for pending request", LeaveValidationService.reservationKey(r.getId(), e.getKey()), user.userId());
             }
         }
@@ -172,13 +187,20 @@ public class LeaveRequestService {
         audit.record(user, "leave.request.submitted", "leave_request", r.getId(),
                 Map.of("leaveType", type.getCode(), "chargeableDays", r.getChargeableDays().toPlainString(), "policyVersion", eval.policy().getVersionNo()));
         events.publish("leave.request.submitted", 1, LeaveModule.ID, user.organizationId(), "leave_request", r.getId(), eventPayload(r, type, null));
-        for (UUID approver : approverUserIds(user.organizationId(), emp)) {
-            notifications.notify(user.organizationId(), approver, LeaveNotificationTemplates.SUBMITTED,
-                    Map.of("employee", emp.fullName(), "days", fmt(r.getChargeableDays()), "leaveType", type.getName(),
-                            "start", r.getStartDate(), "end", r.getEndDate()),
-                    "/leave/approvals?request=" + r.getId(), "leave-submitted:" + r.getId() + ":" + approver);
-        }
+        notifyCurrentApprovers(user, emp, type, r, LeaveNotificationTemplates.SUBMITTED, "leave-submitted:" + r.getId());
         return r;
+    }
+
+    /** Tells the current step's approvers (and their delegates) that the request awaits them. */
+    private void notifyCurrentApprovers(CurrentUser user, EmployeeRef emp, LeaveType type, LeaveRequest r, String template, String dedupe) {
+        List<ApprovalRouting.Approver> chain = ApprovalRouting.chainOf(r);
+        for (UUID approver : routing.currentApprovers(r)) {
+            notifications.notify(user.organizationId(), approver, template,
+                    Map.of("employee", emp.fullName(), "days", fmt(r.getChargeableDays()), "leaveType", type.getName(),
+                            "start", r.getStartDate(), "end", r.getEndDate(), "actor", user.displayName(),
+                            "step", r.getApprovalStep(), "steps", chain.size()),
+                    "/leave/approvals?request=" + r.getId(), dedupe + ":" + approver);
+        }
     }
 
     // ---------------------------------------------------------------- decisions
@@ -192,15 +214,17 @@ public class LeaveRequestService {
         boolean docs = documents.countByLeaveRequestId(r.getId()) > 0;
         // Mandatory re-validation at decision time (balances, overlaps, documents, employment, policy).
         Evaluation eval = validation.evaluate(user.organizationId(), emp, type, r.getStartDate(), r.getEndDate(),
-                r.getStartPortion(), r.getEndPortion(), r.getId(), docs, Mode.APPROVAL);
+                r.getStartPortion(), r.getEndPortion(), r.getHours(), r.getId(), docs, Mode.APPROVAL);
         if (!eval.valid()) throw validationFailed(eval);
+
+        if (!ApprovalRouting.isLastStep(r)) return approveStep(user, emp, type, r, comment);
 
         Map<String, BigDecimal> previous = new HashMap<>(r.getChargeBreakdown());
         BigDecimal previousTotal = r.getChargeableDays();
         releaseReservations(user, r, previous);
         for (Map.Entry<Integer, BigDecimal> e : eval.calculation().byYear().entrySet()) {
             LeaveBalance b = ledger.lock(user.organizationId(), emp.id(), type.getId(), e.getKey());
-            ledger.post(b, TxType.CONSUMPTION, e.getValue(), firstChargedDate(eval.calculation(), e.getKey()), r.getId(),
+            ledger.post(b, TxType.CONSUMPTION, e.getValue(), firstChargedDate(eval.calculation(), e.getKey(), calendars.leaveYear(r.getOrganizationId())), r.getId(),
                     "Approved leave", "CONS:" + r.getId() + ":" + e.getKey(), user.userId());
         }
         String note = clean(comment);
@@ -219,6 +243,23 @@ public class LeaveRequestService {
         events.publish("leave.request.approved", 1, LeaveModule.ID, user.organizationId(), "leave_request", r.getId(),
                 eventPayload(r, type, eval.calculation()));
         notifyEmployee(user, emp, r, LeaveNotificationTemplates.APPROVED, type, Map.of());
+        return r;
+    }
+
+    /** Approves one step of a multi-level chain: the request stays pending and moves to the next approver. */
+    private LeaveRequest approveStep(CurrentUser user, EmployeeRef emp, LeaveType type, LeaveRequest r, String comment) {
+        List<ApprovalRouting.Approver> chain = ApprovalRouting.chainOf(r);
+        ApprovalRouting.Approver done = ApprovalRouting.currentStep(r);
+        int step = r.getApprovalStep();
+        r.advanceApproval(clock.instant());
+        requests.save(r);
+        String note = "Step " + step + " of " + chain.size() + " approved (" + done.label + ")" + (clean(comment) == null ? "" : ": " + clean(comment));
+        decisions.save(new ApprovalDecision(user.organizationId(), r.getId(), user.userId(), LeaveStatus.PENDING, LeaveStatus.PENDING, note, clock.instant()));
+        audit.record(user, "leave.request.step_approved", "leave_request", r.getId(),
+                Map.of("step", step, "of", chain.size(), "approver", done.name()));
+        notifyEmployee(user, emp, r, LeaveNotificationTemplates.STEP_APPROVED, type,
+                Map.of("next", ApprovalRouting.currentStep(r).label, "step", step, "steps", chain.size()));
+        notifyCurrentApprovers(user, emp, type, r, LeaveNotificationTemplates.AWAITING_STEP, "leave-step" + r.getApprovalStep() + ":" + r.getId());
         return r;
     }
 
@@ -291,7 +332,7 @@ public class LeaveRequestService {
             events.publish("leave.request.cancelled", 1, LeaveModule.ID, user.organizationId(), "leave_request", r.getId(),
                     eventPayload(r, type, null, from));
             EmployeeRef emp = directory.find(user.organizationId(), r.getEmployeeId()).orElseThrow();
-            Set<UUID> recipients = new HashSet<>(approverUserIds(user.organizationId(), emp));
+            Set<UUID> recipients = new HashSet<>(from == LeaveStatus.PENDING ? routing.stepApprovers(r) : approverUserIds(user.organizationId(), emp));
             if (emp.userId() != null) recipients.add(emp.userId());
             recipients.remove(user.userId());
             for (UUID recipient : recipients) {
@@ -322,10 +363,8 @@ public class LeaveRequestService {
     /** Pending requests the user is authorized to decide, oldest first. */
     @Transactional(readOnly = true)
     public List<LeaveRequest> pendingForApprover(CurrentUser user) {
-        Optional<Set<UUID>> scope = access.decidableEmployees(user);
         return requests.findByOrganizationIdAndStatusOrderBySubmittedAtAsc(user.organizationId(), LeaveStatus.PENDING).stream()
-                .filter(r -> scope.map(s -> s.contains(r.getEmployeeId())).orElse(true))
-                .filter(r -> !r.getEmployeeId().equals(user.employeeId()))
+                .filter(r -> access.decisionBlock(user, r) == LeaveAccess.DecisionBlock.NONE)
                 .toList();
     }
 
@@ -362,11 +401,7 @@ public class LeaveRequestService {
      * from HR staff, or when the department has no HR.
      */
     List<UUID> approverUserIds(UUID orgId, EmployeeRef emp) {
-        if (!access.isHrStaff(orgId, emp) && emp.departmentId() != null) {
-            List<UUID> hr = directory.hrUserIds(orgId, emp.departmentId()).stream().filter(id -> !id.equals(emp.userId())).toList();
-            if (!hr.isEmpty()) return hr;
-        }
-        return users.findActiveByRole(orgId, "PLATFORM_ADMIN").stream().map(AppUser::getId).filter(id -> !id.equals(emp.userId())).toList();
+        return List.copyOf(routing.approversFor(orgId, emp, ApprovalRouting.Approver.DEPARTMENT_HR));
     }
 
     private void notifyEmployee(CurrentUser actor, EmployeeRef emp, LeaveRequest r, String template, LeaveType type, Map<String, Object> extra) {
@@ -378,7 +413,7 @@ public class LeaveRequestService {
         params.put("days", fmt(r.getChargeableDays()));
         params.put("actor", actor.displayName());
         notifications.notify(actor.organizationId(), emp.userId(), template, params, "/leave/requests/" + r.getId(),
-                template + ":" + r.getId());
+                template + ":" + r.getId() + (LeaveNotificationTemplates.STEP_APPROVED.equals(template) ? ":" + r.getApprovalStep() : ""));
     }
 
     private Map<String, Object> eventPayload(LeaveRequest r, LeaveType type, LeaveCalculator.Calculation calc) {
@@ -440,9 +475,9 @@ public class LeaveRequestService {
         return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "POLICY_VALIDATION_FAILED", first, List.of(), Map.of("checks", checks));
     }
 
-    private static LocalDate firstChargedDate(LeaveCalculator.Calculation calc, int year) {
-        return calc.days().stream().filter(d -> d.date().getYear() == year && d.charged().signum() > 0)
-                .map(LeaveCalculator.DayCharge::date).findFirst().orElse(LocalDate.of(year, 1, 1));
+    private static LocalDate firstChargedDate(LeaveCalculator.Calculation calc, int year, LeaveYear ly) {
+        return calc.days().stream().filter(d -> ly.of(d.date()) == year && d.charged().signum() > 0)
+                .map(LeaveCalculator.DayCharge::date).findFirst().orElse(ly.start(year));
     }
 
     private static Map<String, BigDecimal> stringKeys(Map<Integer, BigDecimal> m) {

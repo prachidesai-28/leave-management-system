@@ -21,9 +21,11 @@ import java.util.stream.Collectors;
 public class LeaveAccess {
 
     private final EmployeeDirectory directory;
+    private final ApprovalRouting routing;
 
-    public LeaveAccess(EmployeeDirectory directory) {
+    public LeaveAccess(EmployeeDirectory directory, ApprovalRouting routing) {
         this.directory = directory;
+        this.routing = routing;
     }
 
     public enum Scope { SELF, TEAM, ORG }
@@ -88,7 +90,8 @@ public class LeaveAccess {
     }
 
     public void requireView(CurrentUser user, LeaveRequest request) {
-        if (!request.getOrganizationId().equals(user.organizationId()) || !canViewEmployee(user, request.getEmployeeId())) {
+        if (!request.getOrganizationId().equals(user.organizationId())
+                || (!canViewEmployee(user, request.getEmployeeId()) && !routing.involved(user, request))) {
             throw ApiException.notFound("Leave request");
         }
         // Drafts are private to their author.
@@ -100,26 +103,35 @@ public class LeaveAccess {
     /** Medical reasons/documents: only the employee and holders of leave.medical.read who can see the employee. */
     public boolean canSeeSensitive(CurrentUser user, LeaveRequest request, LeaveType type) {
         if (request.getEmployeeId().equals(user.employeeId())) return true;
-        if (!type.isMedical()) return canViewEmployee(user, request.getEmployeeId());
+        if (!type.isMedical()) return canViewEmployee(user, request.getEmployeeId()) || routing.involved(user, request);
         return user.has(Permissions.LEAVE_MEDICAL_READ) && canViewEmployee(user, request.getEmployeeId());
     }
 
-    public enum DecisionBlock { NONE, OWN_REQUEST, NOT_PENDING, HR_REQUEST, NOT_AUTHORIZED }
+    public enum DecisionBlock { NONE, OWN_REQUEST, NOT_PENDING, HR_REQUEST, OTHER_STEP, NOT_AUTHORIZED }
 
     /**
-     * Approval chain: employees are approved by the HR of their department; requests from HR staff
-     * are approved only by a Super Admin (leave.org.decide), who may decide any request but their own.
+     * Approval chain (see {@link ApprovalRouting}): each step is decided by its approvers or their delegates.
+     * By default the only step is department HR; requests from HR staff go to a Super Admin. A Super Admin
+     * (leave.org.decide) may decide the current step of any request but their own.
      */
     public DecisionBlock decisionBlock(CurrentUser user, LeaveRequest request) {
         if (request.getEmployeeId().equals(user.employeeId())) return DecisionBlock.OWN_REQUEST;
         if (request.getStatus() != LeaveStatus.PENDING) return DecisionBlock.NOT_PENDING;
+        if (routing.isCurrentApprover(user, request)) return DecisionBlock.NONE;
         if (user.has(Permissions.LEAVE_ORG_DECIDE)) return DecisionBlock.NONE;
-        if (!user.has(Permissions.LEAVE_TEAM_DECIDE)) return DecisionBlock.NOT_AUTHORIZED;
-        Optional<UUID> dept = directory.hrDepartment(user.organizationId(), user.userId());
         Optional<EmployeeRef> emp = directory.find(user.organizationId(), request.getEmployeeId());
-        if (dept.isEmpty() || emp.isEmpty() || !dept.get().equals(emp.get().departmentId())) return DecisionBlock.NOT_AUTHORIZED;
-        if (isHrStaff(user.organizationId(), emp.get())) return DecisionBlock.HR_REQUEST;
-        return DecisionBlock.NONE;
+        if (emp.isPresent() && user.has(Permissions.LEAVE_TEAM_DECIDE)) {
+            Optional<UUID> dept = directory.hrDepartment(user.organizationId(), user.userId());
+            if (dept.isPresent() && dept.get().equals(emp.get().departmentId())) {
+                if (isHrStaff(user.organizationId(), emp.get())) return DecisionBlock.HR_REQUEST;
+                return DecisionBlock.OTHER_STEP;
+            }
+        }
+        if (emp.isPresent() && ApprovalRouting.chainOf(request).stream().anyMatch(a ->
+                routing.approversFor(user.organizationId(), emp.get(), a).contains(user.userId()))) {
+            return DecisionBlock.OTHER_STEP;
+        }
+        return DecisionBlock.NOT_AUTHORIZED;
     }
 
     public void requireDecide(CurrentUser user, LeaveRequest request) {
@@ -128,6 +140,8 @@ public class LeaveAccess {
             case OWN_REQUEST -> throw ApiException.forbidden("You cannot decide on your own leave request");
             case NOT_PENDING -> throw ApiException.conflict("ALREADY_DECIDED", "This request is no longer pending (current status: " + request.getStatus() + ")");
             case HR_REQUEST -> throw ApiException.forbidden("Leave requests from HR staff are approved by a Super Admin");
+            case OTHER_STEP -> throw ApiException.forbidden("This request is waiting for " + ApprovalRouting.currentStep(request).label
+                    + " (step " + request.getApprovalStep() + " of " + ApprovalRouting.chainOf(request).size() + ")");
             case NOT_AUTHORIZED -> throw ApiException.forbidden("You are not an authorized approver for this request");
         }
     }

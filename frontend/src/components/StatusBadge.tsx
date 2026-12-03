@@ -19,7 +19,8 @@ export function TypeChip({ code, color, name }: { code: string; color: string; n
   );
 }
 
-export function portionLabel(start: string, end: string, sp: string, ep: string) {
+export function portionLabel(start: string, end: string, sp: string, ep: string, hours?: number | null) {
+  if (hours != null) return `${hours} hour${Number(hours) === 1 ? "" : "s"}`;
   if (start === end) return sp === "FULL" ? "Full day" : sp === "FIRST_HALF" ? "First half" : "Second half";
   const parts = [];
   if (sp === "SECOND_HALF") parts.push("starts 2nd half");

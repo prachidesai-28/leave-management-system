@@ -103,7 +103,7 @@ public class LeaveActionHandlers {
                     throw ApiException.badRequest("INVALID_AMOUNT", "Adjustments must be non-zero half-day steps");
                 }
                 LocalDate today = calendars.today(user.organizationId());
-                BigDecimal current = ledger.balancesFor(user.organizationId(), empId, year, year == today.getYear() ? today : LocalDate.of(year, 12, 31))
+                BigDecimal current = ledger.balancesFor(user.organizationId(), empId, year, calendars.leaveYear(user.organizationId()).asOf(year, today))
                         .stream().filter(b -> b.leaveTypeId().equals(t.getId())).findFirst().map(BalanceLedgerService.BalanceView::available).orElse(BigDecimal.ZERO);
                 Map<String, Object> preview = new LinkedHashMap<>();
                 preview.put("Action", "Balance adjustment");

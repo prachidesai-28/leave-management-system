@@ -79,6 +79,14 @@ public class EmployeeDirectoryService implements EmployeeDirectory, IdentityClai
     }
 
     @Override
+    public List<String> locations(UUID orgId) {
+        return employees.findByOrganizationId(orgId).stream().map(EmployeeProfile::getWorkLocation)
+                .filter(java.util.Objects::nonNull).map(String::trim).filter(l -> !l.isEmpty())
+                .collect(java.util.stream.Collectors.toCollection(() -> new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER)))
+                .stream().toList();
+    }
+
+    @Override
     public List<EmployeeRef> inDepartment(UUID orgId, UUID departmentId) {
         return toRefs(orgId, employees.findByOrganizationIdAndStatus(orgId, "ACTIVE").stream()
                 .filter(e -> departmentId.equals(e.getDepartmentId())).toList());
@@ -108,6 +116,6 @@ public class EmployeeDirectoryService implements EmployeeDirectory, IdentityClai
                 .collect(Collectors.toMap(EmployeeProfile::getId, EmployeeProfile::fullName));
         return list.stream().map(e -> new EmployeeRef(e.getId(), e.getOrganizationId(), e.getUserId(), e.getEmployeeCode(),
                 e.fullName(), e.getEmail(), e.getJobTitle(), e.getDepartmentId(), deptNames.get(e.getDepartmentId()),
-                e.getManagerId(), managerNames.get(e.getManagerId()), e.getJoinDate(), e.getExitDate(), e.isActive())).toList();
+                e.getManagerId(), managerNames.get(e.getManagerId()), e.getJoinDate(), e.getExitDate(), e.isActive(), e.getGender(), e.getWorkLocation())).toList();
     }
 }

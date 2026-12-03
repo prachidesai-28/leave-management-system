@@ -11,4 +11,5 @@ public interface HolidayRepository extends JpaRepository<Holiday, UUID> {
     List<Holiday> findByOrganizationIdAndDateBetweenOrderByDate(UUID organizationId, LocalDate from, LocalDate to);
     Optional<Holiday> findByIdAndOrganizationId(UUID id, UUID organizationId);
     boolean existsByOrganizationIdAndDate(UUID organizationId, LocalDate date);
+    List<Holiday> findByOrganizationIdAndDate(UUID organizationId, LocalDate date);
 }

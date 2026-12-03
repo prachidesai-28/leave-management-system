@@ -96,6 +96,19 @@ hrp:
     allow-private-networks: false
   documents:
     allowed-content-types: application/pdf,image/png,image/jpeg
+  mail:
+    # Email notifications through SMTP. Leave SMTP_HOST empty to only log emails (development).
+    # Gmail: smtp.gmail.com, port 587, an App Password; Outlook 365: smtp.office365.com, 587.
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    starttls: ${SMTP_STARTTLS:true}
+    ssl: ${SMTP_SSL:false}
+    from: ${MAIL_FROM:}
+    from-name: ${MAIL_FROM_NAME:Leave Management}
+    # Base URL used for links in emails.
+    public-url: ${PUBLIC_URL:http://localhost:5173}
   jobs:
     enabled: ${JOBS_ENABLED:true}
     event-dispatch-interval: PT5S

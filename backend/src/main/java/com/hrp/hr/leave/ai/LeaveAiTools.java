@@ -126,7 +126,7 @@ public class LeaveAiTools {
                 (ctx, in) -> {
                     CurrentUser u = ctx.user();
                     if (u.employeeId() == null) throw new InvalidToolInput("No employee profile is linked to this account");
-                    int year = integer(in, "year", 2000, 2100).orElse(ctx.today().getYear());
+                    int year = integer(in, "year", 2000, 2100).orElse(calendars.leaveYear(u.organizationId()).of(ctx.today()));
                     return balanceOutput(ctx, u.employeeId(), "your", year);
                 });
     }
@@ -138,13 +138,13 @@ public class LeaveAiTools {
                 AiFeature.COPILOT, List.of(Permissions.LEAVE_TEAM_READ, Permissions.LEAVE_ORG_READ),
                 (ctx, in) -> {
                     EmployeeRef e = support.employee(ctx, requiredStr(in, "employee", 120));
-                    int year = integer(in, "year", 2000, 2100).orElse(ctx.today().getYear());
+                    int year = integer(in, "year", 2000, 2100).orElse(calendars.leaveYear(ctx.user().organizationId()).of(ctx.today()));
                     return balanceOutput(ctx, e.id(), e.fullName() + "'s", year);
                 });
     }
 
     private ToolOutput balanceOutput(ToolContext ctx, UUID employeeId, String whose, int year) {
-        LocalDate asOf = year == ctx.today().getYear() ? ctx.today() : (year < ctx.today().getYear() ? LocalDate.of(year, 12, 31) : LocalDate.of(year, 1, 1));
+        LocalDate asOf = calendars.leaveYear(ctx.user().organizationId()).asOf(year, ctx.today());
         List<BalanceLedgerService.BalanceView> list = ledger.balancesFor(ctx.user().organizationId(), employeeId, year, asOf);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (BalanceLedgerService.BalanceView b : list) {
@@ -533,7 +533,7 @@ public class LeaveAiTools {
                     LeaveType t = support.type(ctx.user(), requiredStr(in, "leaveType", 40));
                     BigDecimal amount = decimal(in, "amount").orElseThrow();
                     return proposal(ctx, LeaveActionHandlers.ADJUST_BALANCE, Map.of("employeeId", e.id().toString(), "leaveTypeId", t.getId().toString(),
-                            "year", integer(in, "year", 2000, 2100).orElse(ctx.today().getYear()), "amount", amount.toPlainString(),
+                            "year", integer(in, "year", 2000, 2100).orElse(calendars.leaveYear(ctx.user().organizationId()).of(ctx.today())), "amount", amount.toPlainString(),
                             "reason", requiredStr(in, "reason", 500)));
                 });
     }

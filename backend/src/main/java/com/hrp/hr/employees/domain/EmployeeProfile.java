@@ -34,6 +34,13 @@ public class EmployeeProfile {
     @Column(name = "job_title")
     private String jobTitle;
 
+    /** FEMALE, MALE, OTHER or null (not recorded). Used only for leave eligibility. */
+    private String gender;
+
+    /** Office or city; location-specific holidays apply only to employees here. Null = none recorded. */
+    @Column(name = "work_location")
+    private String workLocation;
+
     @Column(name = "department_id")
     private UUID departmentId;
 
@@ -82,6 +89,8 @@ public class EmployeeProfile {
     public String getLastName() { return lastName; }
     public String getEmail() { return email; }
     public String getJobTitle() { return jobTitle; }
+    public String getGender() { return gender; }
+    public String getWorkLocation() { return workLocation; }
     public UUID getDepartmentId() { return departmentId; }
     public UUID getManagerId() { return managerId; }
     public LocalDate getJoinDate() { return joinDate; }
@@ -95,6 +104,8 @@ public class EmployeeProfile {
     public void setLastName(String v) { this.lastName = v; touch(); }
     public void setEmail(String v) { this.email = v.toLowerCase(); touch(); }
     public void setJobTitle(String v) { this.jobTitle = v; touch(); }
+    public void setGender(String v) { this.gender = v; touch(); }
+    public void setWorkLocation(String v) { this.workLocation = v; touch(); }
     public void setDepartmentId(UUID v) { this.departmentId = v; touch(); }
     public void setManagerId(UUID v) { this.managerId = v; touch(); }
     public void setJoinDate(LocalDate v) { this.joinDate = v; touch(); }

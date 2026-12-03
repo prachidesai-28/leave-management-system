@@ -4,7 +4,9 @@ import com.hrp.hr.employees.api.EmployeeDirectory;
 import com.hrp.hr.employees.api.EmployeeDirectory.EmployeeRef;
 import com.hrp.hr.leave.LeaveModule;
 import com.hrp.hr.leave.domain.*;
+import com.hrp.hr.leave.engine.CalendarService;
 import com.hrp.hr.leave.engine.LeaveCalculator;
+import com.hrp.hr.leave.engine.LeaveYear;
 import com.hrp.platform.audit.AuditService;
 import com.hrp.platform.common.ApiException;
 import com.hrp.platform.events.EventPublisher;
@@ -39,10 +41,12 @@ public class BalanceLedgerService {
     private final EventPublisher events;
     private final EntityManager em;
     private final Clock clock;
+    private final CalendarService calendars;
 
     public BalanceLedgerService(LeaveBalanceRepository balances, LeaveBalanceTransactionRepository ledger, LeaveTypeRepository types,
                                 PolicyResolver policies, EmployeeDirectory directory, AuditService audit, EventPublisher events,
-                                EntityManager em, Clock clock) {
+                                EntityManager em, Clock clock, CalendarService calendars) {
+        this.calendars = calendars;
         this.balances = balances;
         this.ledger = ledger;
         this.types = types;
@@ -56,7 +60,8 @@ public class BalanceLedgerService {
 
     public record BalanceView(UUID leaveTypeId, String leaveTypeCode, String leaveTypeName, String color, int year,
                               BigDecimal entitled, BigDecimal consumed, BigDecimal reserved, BigDecimal available,
-                              Integer policyVersion, String accrualMethod, boolean lapsesAtYearEnd, boolean medical) {}
+                              Integer policyVersion, String accrualMethod, boolean lapsesAtYearEnd, boolean medical, boolean paid,
+                              boolean generalPurpose) {}
 
     /** Serializes all leave mutations for one employee (submission, decision, cancellation, adjustment). */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -99,21 +104,22 @@ public class BalanceLedgerService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void ensureAllocations(UUID orgId, EmployeeRef emp, LeaveType type, int year, LocalDate asOf) {
-        LocalDate yearStart = LocalDate.of(year, 1, 1);
-        LocalDate yearEnd = LocalDate.of(year, 12, 31);
+        LeaveYear ly = calendars.leaveYear(orgId);
+        LocalDate yearStart = ly.start(year);
+        LocalDate yearEnd = ly.end(year);
         if (emp.joinDate().isAfter(yearEnd)) return;
         if (emp.exitDate() != null && emp.exitDate().isBefore(yearStart)) return;
 
-        if (year > emp.joinDate().getYear()) ensureCore(orgId, emp, type, year - 1, asOf, false);
-        ensureCore(orgId, emp, type, year, asOf, true);
+        if (year > ly.of(emp.joinDate())) ensureCore(orgId, ly, emp, type, year - 1, asOf, false);
+        ensureCore(orgId, ly, emp, type, year, asOf, true);
     }
 
-    private void ensureCore(UUID orgId, EmployeeRef emp, LeaveType type, int year, LocalDate asOf, boolean includeCarryForward) {
-        LocalDate yearStart = LocalDate.of(year, 1, 1);
+    private void ensureCore(UUID orgId, LeaveYear ly, EmployeeRef emp, LeaveType type, int year, LocalDate asOf, boolean includeCarryForward) {
+        LocalDate yearStart = ly.start(year);
         if (asOf.isBefore(yearStart)) return;
-        if (emp.joinDate().getYear() > year) return;
-        if (emp.exitDate() != null && emp.exitDate().getYear() < year) return;
-        Optional<LeavePolicy> yearPolicy = policies.forYear(type.getId(), year);
+        if (ly.of(emp.joinDate()) > year) return;
+        if (emp.exitDate() != null && ly.of(emp.exitDate()) < year) return;
+        Optional<LeavePolicy> yearPolicy = policies.forYear(type.getId(), ly, year);
         if (yearPolicy.isEmpty()) return;
         LeaveBalance balance = lock(orgId, emp.id(), type.getId(), year);
         LeavePolicy policy = yearPolicy.get();
@@ -121,24 +127,25 @@ public class BalanceLedgerService {
         if (policy.getAccrualMethod() == AccrualMethod.UPFRONT) {
             BigDecimal amount = policy.getAnnualAllocation();
             LocalDate effective = yearStart;
-            if (emp.joinDate().getYear() == year && policy.isProrateOnJoin()) {
-                int months = monthsEmployedFromJoin(emp.joinDate());
+            if (ly.of(emp.joinDate()) == year && policy.isProrateOnJoin()) {
+                int months = monthsEmployedFromJoin(emp.joinDate(), ly.end(year));
                 amount = roundToHalf(policy.getAnnualAllocation().multiply(BigDecimal.valueOf(months)).divide(BigDecimal.valueOf(12), 4, RoundingMode.HALF_UP));
                 effective = emp.joinDate();
             }
             post(balance, TxType.ALLOCATION, amount, effective, null, "Annual allocation (policy v" + policy.getVersionNo() + ")",
                     "ALLOC:" + emp.id() + ":" + type.getId() + ":" + year, null);
         } else {
-            YearMonth last = YearMonth.from(asOf).isAfter(YearMonth.of(year, 12)) ? YearMonth.of(year, 12) : YearMonth.from(asOf);
-            for (YearMonth m = YearMonth.of(year, 1); !m.isAfter(last); m = m.plusMonths(1)) {
+            YearMonth last = YearMonth.from(asOf).isAfter(ly.lastMonth(year)) ? ly.lastMonth(year) : YearMonth.from(asOf);
+            for (YearMonth m = ly.firstMonth(year); !m.isAfter(last); m = m.plusMonths(1)) {
+                int index = ly.monthIndex(m, year);
                 LocalDate mid = m.atDay(15);
                 if (!emp.joinDate().isAfter(mid) && (emp.exitDate() == null || !emp.exitDate().isBefore(mid))) {
                     LeavePolicy monthPolicy = policies.effectiveOn(type.getId(), m.atDay(1)).orElse(policy);
                     if (monthPolicy.getAccrualMethod() != AccrualMethod.MONTHLY) continue;
                     BigDecimal annual = monthPolicy.getAnnualAllocation();
                     // Cumulative rounding so twelve monthly credits sum exactly to the annual allocation.
-                    BigDecimal upTo = annual.multiply(BigDecimal.valueOf(m.getMonthValue())).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
-                    BigDecimal before = annual.multiply(BigDecimal.valueOf(m.getMonthValue() - 1)).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+                    BigDecimal upTo = annual.multiply(BigDecimal.valueOf(index)).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+                    BigDecimal before = annual.multiply(BigDecimal.valueOf(index - 1)).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
                     post(balance, TxType.ACCRUAL, upTo.subtract(before), m.atDay(1), null,
                             "Monthly accrual " + m + " (policy v" + monthPolicy.getVersionNo() + ")",
                             "ACCRUAL:" + emp.id() + ":" + type.getId() + ":" + m, null);
@@ -147,7 +154,7 @@ public class BalanceLedgerService {
         }
 
         // Carry-forward is only computed once the new year has actually started, so late prior-year activity is included.
-        if (includeCarryForward && policy.getCarryForwardMax().signum() > 0 && emp.joinDate().getYear() < year
+        if (includeCarryForward && policy.getCarryForwardMax().signum() > 0 && ly.of(emp.joinDate()) < year
                 && !LocalDate.now(clock).isBefore(yearStart)) {
             String cfKey = "CF:" + emp.id() + ":" + type.getId() + ":" + year;
             if (!ledger.existsByIdempotencyKey(cfKey)) {
@@ -156,7 +163,7 @@ public class BalanceLedgerService {
                     BigDecimal unused = prior.get().available().max(BigDecimal.ZERO).min(policy.getCarryForwardMax());
                     if (unused.signum() > 0) {
                         post(balance, TxType.CARRY_FORWARD, unused, yearStart, null,
-                                "Carry-forward from " + (year - 1) + " (cap " + policy.getCarryForwardMax() + ")", cfKey, null);
+                                "Carry-forward from " + ly.label(year - 1) + " (cap " + policy.getCarryForwardMax() + ")", cfKey, null);
                     }
                 }
             }
@@ -177,11 +184,16 @@ public class BalanceLedgerService {
         }
     }
 
-    /** Months credited for a mid-year joiner: the join month counts if joining on or before the 15th. */
+    /** Months credited for a mid-year joiner in a calendar leave year: the join month counts if joining on or before the 15th. */
     static int monthsEmployedFromJoin(LocalDate join) {
-        int months = 12 - join.getMonthValue() + 1;
+        return monthsEmployedFromJoin(join, LocalDate.of(join.getYear(), 12, 31));
+    }
+
+    /** Months from the join month to the leave year's last month; the join month counts if joining on or before the 15th. */
+    static int monthsEmployedFromJoin(LocalDate join, LocalDate yearEnd) {
+        int months = (int) YearMonth.from(join).until(YearMonth.from(yearEnd), java.time.temporal.ChronoUnit.MONTHS) + 1;
         if (join.getDayOfMonth() > 15) months--;
-        return Math.max(0, months);
+        return Math.max(0, Math.min(12, months));
     }
 
     static BigDecimal roundToHalf(BigDecimal v) {
@@ -193,14 +205,16 @@ public class BalanceLedgerService {
         EmployeeRef emp = directory.find(orgId, employeeId).orElseThrow(() -> ApiException.notFound("Employee"));
         List<BalanceView> views = new ArrayList<>();
         for (LeaveType type : types.findByOrganizationIdAndActiveTrueOrderByCode(orgId)) {
+            if (!type.eligibleFor(emp.gender())) continue;
             ensureAllocations(orgId, emp, type, year, asOf);
             LeaveBalance b = balances.findByEmployeeIdAndLeaveTypeIdAndYear(employeeId, type.getId(), year).orElse(null);
-            Optional<LeavePolicy> policy = policies.forYear(type.getId(), year);
+            Optional<LeavePolicy> policy = policies.forYear(type.getId(), calendars.leaveYear(orgId), year);
             views.add(new BalanceView(type.getId(), type.getCode(), type.getName(), type.getColor(), year,
                     b == null ? BigDecimal.ZERO : b.getEntitled(), b == null ? BigDecimal.ZERO : b.getConsumed(),
                     b == null ? BigDecimal.ZERO : b.getReserved(), b == null ? BigDecimal.ZERO : b.available(),
                     policy.map(LeavePolicy::getVersionNo).orElse(null), policy.map(p -> p.getAccrualMethod().name()).orElse(null),
-                    policy.map(p -> p.getCarryForwardMax() != null && p.getCarryForwardMax().signum() == 0).orElse(false), type.isMedical()));
+                    policy.map(p -> p.getCarryForwardMax() != null && p.getCarryForwardMax().signum() == 0).orElse(false), type.isMedical(),
+                    type.isPaid(), type.isGeneralPurpose()));
         }
         return views;
     }
@@ -234,7 +248,7 @@ public class BalanceLedgerService {
         lockEmployee(employeeId);
         ensureAllocations(org, emp, type, year, LocalDate.now(clock));
         LeaveBalance balance = lock(org, employeeId, leaveTypeId, year);
-        LeavePolicy policy = policies.forYear(leaveTypeId, year).orElse(null);
+        LeavePolicy policy = policies.forYear(leaveTypeId, calendars.leaveYear(org), year).orElse(null);
         if (amount.signum() < 0 && balance.available().add(amount).signum() < 0 && (policy == null || !policy.isAllowNegative())) {
             throw ApiException.unprocessable("INSUFFICIENT_BALANCE", "This debit would make the available balance negative");
         }

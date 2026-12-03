@@ -49,6 +49,7 @@ All demo accounts use the password `Demo@12345`.
 | Account | Role |
 |---|---|
 | employee@acme.test | Employee (Engineering) |
+| arjun@acme.test | Reporting manager of employee@acme.test (first approval step) |
 | hr@acme.test | Department HR for Engineering |
 | ops.hr@acme.test | Department HR for Operations |
 | admin@acme.test | Super Admin |

@@ -272,6 +272,47 @@ class LeaveWorkflowIT extends IntegrationTest {
         assertThat(post(w, "mgr", "/api/v1/leave/requests/" + mlPart.path("id").asText() + "/approve", versioned(mlPart.path("version").asLong(), null)).status()).isEqualTo(200);
     }
 
+    @Autowired com.hrp.hr.leave.service.LeaveConfigService config;
+
+    @Test
+    void unpaidLeaveFillsTheShortfallAndGenderLimitsEligibility() {
+        // e1 is male: Maternity Leave is not offered. EL is switched off, so only CL (max 3 in a row) is paid.
+        jdbc.update("update employee_profile set gender = 'MALE' where id = ?", w.emp("e1"));
+        jdbc.update("update leave_type set active = false where id = ?", w.el);
+        jdbc.update("update leave_type set eligible_gender = 'FEMALE' where id = ?", w.ml);
+        var hr = w.user("hr");
+        var lwp = config.createType(hr, new com.hrp.hr.leave.service.LeaveConfigService.LeaveTypeInput("LWP", "Leave Without Pay", null,
+                "#64748b", true, false, true, false, "ANY", true));
+        config.createPolicyVersion(hr, lwp.getId(), java.time.LocalDate.of(2023, 1, 1), new com.hrp.hr.leave.domain.LeavePolicy.Rules(
+                BigDecimal.ZERO, com.hrp.hr.leave.domain.AccrualMethod.UPFRONT, false, BigDecimal.ZERO, null, true, true,
+                new BigDecimal("30"), 0, null, true, false, true, null));
+
+        String balances = get(w, "e1", "/api/v1/leave/balances/me").body().toString();
+        assertThat(balances).doesNotContain(w.ml.toString()).contains(lwp.getId().toString());
+
+        // Mon 16 - Fri 20 Nov 2026 = 5 working days: 3 CL + 2 LWP.
+        JsonNode plan = post(w, "e1", "/api/v1/leave/requests/combined/preview", combined("2026-11-16", "2026-11-20")).body();
+        List<String> split = new ArrayList<>();
+        plan.path("parts").forEach(p -> split.add(p.path("code").asText() + "=" + p.path("days").asInt() + (p.path("paid").asBoolean() ? "" : "u")));
+        assertThat(split).as(plan.toString()).containsExactly("CL=3", "LWP=2u");
+        assertThat(plan.path("valid").asBoolean()).as(plan.toString()).isTrue();
+        assertThat(plan.path("unpaidDays").asInt()).isEqualTo(2);
+        assertThat(plan.path("notes").toString()).contains("then 2 day(s) of Leave Without Pay");
+        // Next year's dates use next year's entitlement, so paid leave still comes first.
+        JsonNode nextYear = post(w, "e1", "/api/v1/leave/requests/combined/preview", combined("2027-01-11", "2027-01-15")).body();
+        assertThat(nextYear.path("unpaidDays").asInt()).as(nextYear.toString()).isEqualTo(2);
+
+        Res ok = post(w, "e1", "/api/v1/leave/requests/combined", combined("2026-11-16", "2026-11-20", w.cl, 3, lwp.getId(), 2));
+        assertThat(ok.status()).as(String.valueOf(ok.body())).isEqualTo(201);
+        assertThat(ok.body().findValuesAsText("endDate")).containsExactly("2026-11-18", "2026-11-20");
+        JsonNode unpaid = balance("e1", lwp.getId());
+        assertThat(unpaid.path("paid").asBoolean()).isFalse();
+        assertThat(unpaid.path("reserved").decimalValue()).isEqualByComparingTo("2");
+
+        // Maternity Leave is refused for a male employee.
+        assertThat(post(w, "e1", "/api/v1/leave/requests", leave(w.ml, "2026-12-01", "2026-12-01")).status()).isEqualTo(422);
+    }
+
     @Test
     void hrLeaveIsApprovedOnlyBySuperAdmin() {
         JsonNode r = submit("mgr", leave(w.cl, "2026-10-21", "2026-10-21"));

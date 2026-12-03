@@ -76,10 +76,30 @@ public final class LeaveCalculator {
             }
             days.add(new DayCharge(d, first, second, kind, calendar.holidays().get(d), amount));
             total = total.add(amount);
-            byYear.merge(d.getYear(), amount, BigDecimal::add);
+            byYear.merge(calendar.leaveYear().of(d), amount, BigDecimal::add);
         }
         byYear.values().removeIf(v -> v.signum() == 0);
         return new Calculation(total, byYear, days, days.size(), excluded, holidaysExcluded);
+    }
+
+    /** Charged days for hours of leave, rounded to 2 decimals (e.g. 2 hours of an 8-hour day = 0.25). */
+    public static BigDecimal hoursToDays(BigDecimal hours, BigDecimal hoursPerDay) {
+        return hours.divide(hoursPerDay, 2, java.math.RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Hourly (short) leave on one date: charges {@code days} if it is a working day. For overlap checks the
+     * whole day counts as occupied, so an employee takes at most one hourly or half-day leave per date.
+     */
+    public static Calculation hourly(LocalDate date, BigDecimal days, WorkingCalendar calendar, boolean countNonWorkingDays) {
+        DayKind kind = calendar.isHoliday(date) ? DayKind.HOLIDAY : calendar.isWeekend(date) ? DayKind.WEEKEND : DayKind.WORKING;
+        boolean charged = kind == DayKind.WORKING || countNonWorkingDays;
+        BigDecimal amount = charged ? days : BigDecimal.ZERO;
+        Map<Integer, BigDecimal> byYear = new TreeMap<>();
+        if (amount.signum() > 0) byYear.put(calendar.leaveYear().of(date), amount);
+        List<String> holidaysExcluded = !charged && kind == DayKind.HOLIDAY ? List.of(date + " " + calendar.holidays().get(date)) : List.of();
+        return new Calculation(amount, byYear, List.of(new DayCharge(date, true, true, kind, calendar.holidays().get(date), amount)),
+                1, charged ? 0 : 1, holidaysExcluded);
     }
 
     /** A consecutive block of working days inside a combined absence. */

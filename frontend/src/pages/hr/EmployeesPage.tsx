@@ -14,7 +14,7 @@ import { Badge, Card, EmptyState, ErrorState, Field, Input, NativeSelect, PageHe
 import { Dialog } from "@/components/ui/dialog";
 
 interface Emp { id: string; employeeCode: string; fullName: string; email: string; jobTitle: string | null; departmentId: string | null; departmentName: string | null;
-  managerId: string | null; managerName: string | null; joinDate: string; exitDate: string | null; active: boolean; userId: string | null }
+  managerId: string | null; managerName: string | null; joinDate: string; exitDate: string | null; active: boolean; userId: string | null; gender: string | null; location: string | null }
 interface Department { id: string; code: string; name: string; active: boolean }
 
 const schema = z.object({
@@ -22,7 +22,7 @@ const schema = z.object({
   firstName: z.string().min(1, "Required").max(100), lastName: z.string().min(1, "Required").max(100),
   email: z.string().email("Enter a valid email"), jobTitle: z.string().max(150).optional(),
   departmentId: z.string().optional(), managerId: z.string().optional(),
-  joinDate: z.string().min(1, "Required"), exitDate: z.string().optional(),
+  joinDate: z.string().min(1, "Required"), exitDate: z.string().optional(), gender: z.string().optional(), location: z.string().max(60).optional(),
   initialPassword: z.string().optional().refine((v) => !v || (v.length >= 10 && /\d/.test(v) && /[a-zA-Z]/.test(v)), "10+ characters with letters and digits"),
 });
 type Form = z.infer<typeof schema>;
@@ -30,6 +30,7 @@ type Form = z.infer<typeof schema>;
 function EmployeeDialog({ open, onOpenChange, editId }: { open: boolean; onOpenChange: (o: boolean) => void; editId: string | null }) {
   const qc = useQueryClient();
   const depts = useQuery({ queryKey: ["departments"], queryFn: () => api<Department[]>("/departments") });
+  const locations = useQuery({ queryKey: ["employee-locations"], queryFn: () => api<string[]>("/employees/locations"), enabled: open });
   const managers = useQuery({ queryKey: ["employees", "all-active"], queryFn: () => api<Page<Emp>>("/employees?status=ACTIVE&size=100") });
   const existing = useQuery({ queryKey: ["employee", editId], queryFn: () => api<{ employee: Emp; version: number }>(`/employees/${editId}`), enabled: !!editId && open });
   const { register, handleSubmit, reset, setError, formState: { errors, isDirty } } = useForm<Form>({ resolver: zodResolver(schema), defaultValues: { joinDate: "" } });
@@ -39,17 +40,17 @@ function EmployeeDialog({ open, onOpenChange, editId }: { open: boolean; onOpenC
     if (editId && e) {
       const [first, ...rest] = e.fullName.split(" ");
       reset({ employeeCode: e.employeeCode, firstName: first ?? "", lastName: rest.join(" "), email: e.email, jobTitle: e.jobTitle ?? "", departmentId: e.departmentId ?? "",
-        managerId: e.managerId ?? "", joinDate: e.joinDate, exitDate: e.exitDate ?? "", initialPassword: "" });
-    } else if (!editId) reset({ employeeCode: "", firstName: "", lastName: "", email: "", jobTitle: "", departmentId: "", managerId: "", joinDate: "", exitDate: "", initialPassword: "" });
+        managerId: e.managerId ?? "", joinDate: e.joinDate, exitDate: e.exitDate ?? "", initialPassword: "", gender: e.gender ?? "", location: e.location ?? "" });
+    } else if (!editId) reset({ employeeCode: "", firstName: "", lastName: "", email: "", jobTitle: "", departmentId: "", managerId: "", joinDate: "", exitDate: "", initialPassword: "", gender: "", location: "" });
   }, [open, editId, existing.data, reset]);
 
   const save = useMutation({
     mutationFn: (v: Form) => {
       const body = { ...v, departmentId: v.departmentId || null, managerId: v.managerId || null, exitDate: v.exitDate || null, jobTitle: v.jobTitle || null,
-        initialPassword: v.initialPassword || null, version: existing.data?.version };
+        initialPassword: v.initialPassword || null, gender: v.gender || null, location: v.location?.trim() || null, version: existing.data?.version };
       return editId ? api(`/employees/${editId}`, { method: "PUT", body }) : api("/employees", { method: "POST", body });
     },
-    onSuccess: () => { toast.success(editId ? "Employee updated" : "Employee created"); qc.invalidateQueries({ queryKey: ["employees"] }); onOpenChange(false); },
+    onSuccess: () => { toast.success(editId ? "Employee updated" : "Employee created"); qc.invalidateQueries({ queryKey: ["employees"] }); qc.invalidateQueries({ queryKey: ["employee-locations"] }); onOpenChange(false); },
     onError: (e) => {
       if (e instanceof ApiError && e.body.fieldErrors?.length) e.body.fieldErrors.forEach((f) => setError(f.field as keyof Form, { message: f.message }));
       else if (e instanceof ApiError && e.code === "EMPLOYEE_CODE_TAKEN") setError("employeeCode", { message: e.message });
@@ -67,6 +68,11 @@ function EmployeeDialog({ open, onOpenChange, editId }: { open: boolean; onOpenC
           <Field label="Employee code" htmlFor="code" error={errors.employeeCode?.message}><Input id="code" {...register("employeeCode")} aria-invalid={!!errors.employeeCode} /></Field>
           <Field label="Work email" htmlFor="em" error={errors.email?.message}><Input id="em" type="email" {...register("email")} aria-invalid={!!errors.email} /></Field>
           <Field label="Job title" htmlFor="jt"><Input id="jt" {...register("jobTitle")} /></Field>
+          <Field label="Gender" htmlFor="gd" hint="Used only to offer Maternity or Paternity leave."><NativeSelect id="gd" {...register("gender")}>
+            <option value="">Not recorded</option><option value="FEMALE">Female</option><option value="MALE">Male</option><option value="OTHER">Other</option></NativeSelect></Field>
+          <Field label="Work location" htmlFor="loc" hint="Office or city. Regional holidays apply only to people here.">
+            <Input id="loc" list="loc-options" {...register("location")} />
+            <datalist id="loc-options">{locations.data?.map((l) => <option key={l} value={l} />)}</datalist></Field>
           <Field label="Department" htmlFor="dp"><NativeSelect id="dp" {...register("departmentId")}><option value="">—</option>{depts.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</NativeSelect></Field>
           <Field label="Reports to" htmlFor="mg" hint="For information only. Leave is approved by the department's HR."><NativeSelect id="mg" {...register("managerId")}><option value="">—</option>
             {managers.data?.items.filter((m) => m.id !== editId).map((m) => <option key={m.id} value={m.id}>{m.fullName}</option>)}</NativeSelect></Field>

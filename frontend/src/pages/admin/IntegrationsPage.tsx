@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { KeyRound, Plug, PlugZap, Plus } from "lucide-react";
+import { KeyRound, Mail, Plug, PlugZap, Plus } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { fmtDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,26 @@ import { Dialog } from "@/components/ui/dialog";
 interface ConnectorType { type: string; displayName: string; description: string; outbound: boolean; inbound: boolean }
 interface Integration { id: string; connectorType: string; name: string; baseUrl: string | null; enabled: boolean; credentialConfigured: boolean; timeoutMs: number;
   maxRetries: number; rateLimitPerMinute: number; lastTestStatus: string | null; lastTestAt: string | null; lastError: string | null; version: number; webhookPath: string | null }
+
+/** SMTP email status (settings live on the server) and a test message to the admin's own address. */
+function EmailCard() {
+  const status = useQuery({ queryKey: ["email-status"], queryFn: () => api<{ configured: boolean; sender: string | null }>("/notifications/email") });
+  const send = useMutation({
+    mutationFn: () => api<{ sent: boolean; to: string }>("/notifications/email/test", { method: "POST" }),
+    onSuccess: (r) => toast.success(`Test email sent to ${r.to}`),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const on = status.data?.configured;
+  return (
+    <Card className="mb-4">
+      <CardHeader title="Email notifications" description={on ? `Sending as ${status.data?.sender}` : "Not configured. Set SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD and MAIL_FROM on the server; emails are only logged until then."}
+        action={<Badge tone={on ? "success" : "neutral"}>{on ? "on" : "off"}</Badge>} />
+      <div className="flex gap-2 border-t border-border px-5 py-3">
+        <Button size="sm" variant="secondary" disabled={!on} loading={send.isPending} onClick={() => send.mutate()}><Mail /> Send test email</Button>
+      </div>
+    </Card>
+  );
+}
 
 export function IntegrationsPage() {
   const qc = useQueryClient();
@@ -33,6 +53,7 @@ export function IntegrationsPage() {
     <>
       <PageHeader title="Integrations" description="Trusted connector types with encrypted credentials, allowlisted HTTPS destinations and signed webhooks."
         actions={<Button onClick={() => setForm({ connectorType: types.data?.[0]?.type ?? "", name: "", baseUrl: "", enabled: false, credential: "", timeoutMs: 5000 })}><Plus /> Add connector</Button>} />
+      <EmailCard />
       {list.data?.length === 0 ? <Card><EmptyState icon={<Plug />} title="No connectors configured" description="Add the test webhook connector to try the framework." /></Card> : (
         <div className="grid gap-4 lg:grid-cols-2">{list.data?.map((i) => (
           <Card key={i.id}>

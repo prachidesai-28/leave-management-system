@@ -24,11 +24,16 @@ public class PolicyResolver {
         return found.isEmpty() ? Optional.empty() : Optional.of(found.get(0));
     }
 
-    /** Policy governing a leave year's upfront allocation: the one in force on 1 January, else the first that starts in the year. */
+    /** Policy governing a calendar leave year (January to December). */
     public Optional<LeavePolicy> forYear(UUID leaveTypeId, int year) {
-        LocalDate jan1 = LocalDate.of(year, 1, 1);
-        Optional<LeavePolicy> atStart = effectiveOn(leaveTypeId, jan1);
+        return forYear(leaveTypeId, com.hrp.hr.leave.engine.LeaveYear.CALENDAR, year);
+    }
+
+    /** Policy governing a leave year's upfront allocation: the one in force on its first day, else the first that starts in the year. */
+    public Optional<LeavePolicy> forYear(UUID leaveTypeId, com.hrp.hr.leave.engine.LeaveYear leaveYear, int year) {
+        LocalDate first = leaveYear.start(year);
+        Optional<LeavePolicy> atStart = effectiveOn(leaveTypeId, first);
         if (atStart.isPresent()) return atStart;
-        return policies.findOverlapping(leaveTypeId, jan1, LocalDate.of(year, 12, 31)).stream().findFirst();
+        return policies.findOverlapping(leaveTypeId, first, leaveYear.end(year)).stream().findFirst();
     }
 }

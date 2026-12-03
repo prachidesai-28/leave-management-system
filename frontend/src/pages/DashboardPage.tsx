@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import { AlertTriangle, ArrowRight, CalendarPlus, Clock, Inbox, Layers, PartyPopper, ShieldAlert, Users } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useApproverStatus } from "@/components/leave/Approvals";
 import type { Balance, Dashboard, RequestView } from "@/lib/types";
 import { fadeUp, stagger } from "@/lib/motion";
 import { fmtDate, fmtDays, fmtRange } from "@/lib/utils";
@@ -14,6 +15,7 @@ import { StatusBadge, TypeChip } from "@/components/StatusBadge";
 import { ApplyLeaveDialog } from "@/components/leave/ApplyLeaveDialog";
 
 function BalanceCard({ b, onApply }: { b: Balance; onApply: () => void }) {
+  if (!b.paid) return <UnpaidCard b={b} onApply={onApply} />;
   const total = Math.max(Number(b.entitled), 0.0001);
   const usedPct = Math.min(100, (Number(b.consumed) / total) * 100);
   const reservedPct = Math.min(100 - usedPct, (Number(b.reserved) / total) * 100);
@@ -60,7 +62,8 @@ function RequestRow({ r, showEmployee }: { r: RequestView; showEmployee?: boolea
 
 /** One plain sentence about the most important thing to do now, only when there is something. */
 function TodoBanner({ d }: { d: Dashboard }) {
-  const waiting = d.hr?.orgPending ?? d.manager?.pendingApprovals ?? 0;
+  const mine = useApproverStatus(!d.hr && !d.manager).data?.pending;
+  const waiting = d.hr?.orgPending ?? d.manager?.pendingApprovals ?? mine ?? 0;
   if (!waiting) return null;
   return (
     <Link to="/leave/approvals" className="mb-6 flex items-center gap-3 rounded-xl border border-warning/40 bg-warning-soft/40 px-4 py-3 text-[13.5px] transition-colors hover:bg-warning-soft/70">
@@ -72,14 +75,35 @@ function TodoBanner({ d }: { d: Dashboard }) {
 }
 
 /** Reminds employees about leave that will be lost at year end, and offers to spread it over one break. */
-function UseItBanner({ balances, year }: { balances: Balance[]; year: number }) {
-  const lapsing = balances.filter((b) => b.lapsesAtYearEnd && !b.medical && Number(b.available) >= 1);
+function UnpaidCard({ b, onApply }: { b: Balance; onApply: () => void }) {
+  const taken = Number(b.consumed) + Number(b.reserved);
+  return (
+    <motion.div variants={fadeUp} whileHover={{ y: -2 }} transition={{ duration: 0.15 }}>
+      <Card className="group relative overflow-hidden p-5">
+        <div className="absolute inset-x-0 top-0 h-0.5" style={{ background: b.color }} />
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-[13px] font-medium text-muted">{b.leaveTypeName}</p>
+            <p className="mt-2 text-[32px] font-semibold leading-none tracking-tight tabular-nums">{fmtDays(taken)}</p>
+            <p className="mt-1 text-[12px] text-subtle">unpaid days this year</p>
+          </div>
+          <span className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold" style={{ color: b.color, background: `${b.color}1a` }}>{b.leaveTypeCode}</span>
+        </div>
+        <p className="mt-4 text-[11.5px] text-muted">No balance needed. Deducted from salary. {fmtDays(b.reserved)} pending.</p>
+        <button onClick={onApply} className="mt-3 text-[12px] font-medium text-primary opacity-80 hover:opacity-100">Apply {b.leaveTypeCode} →</button>
+      </Card>
+    </motion.div>
+  );
+}
+
+function UseItBanner({ balances, yearEnd }: { balances: Balance[]; yearEnd: string }) {
+  const lapsing = balances.filter((b) => b.lapsesAtYearEnd && !b.medical && b.paid && b.generalPurpose && Number(b.available) >= 1);
   if (lapsing.length === 0) return null;
   return (
     <motion.div variants={fadeUp}>
       <Link to="/leave/requests?combine=1" className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/30 bg-primary-soft/40 px-4 py-3 text-[13.5px] transition-colors hover:bg-primary-soft/70">
         <Layers className="h-4 w-4 text-primary" />
-        <span className="flex-1">Unused leave lapses on 31 Dec {year}: {lapsing.map((b) => `${fmtDays(b.available)} ${b.leaveTypeCode}`).join(", ")}.
+        <span className="flex-1">Unused leave lapses on {fmtDate(yearEnd)}: {lapsing.map((b) => `${fmtDays(b.available)} ${b.leaveTypeCode}`).join(", ")}.
           {" "}Combine types into one break so none is lost.</span>
         <span className="flex items-center gap-1 font-medium text-primary">Plan it <ArrowRight className="h-4 w-4" /></span>
       </Link>
@@ -157,7 +181,7 @@ export function DashboardPage() {
 
           {d.employee && (
             <>
-              <UseItBanner balances={d.employee.balances} year={d.year} />
+              <UseItBanner balances={d.employee.balances} yearEnd={d.leaveYearEnd} />
               <motion.div variants={stagger} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 {d.employee.balances.map((b) => <BalanceCard key={b.leaveTypeId} b={b} onApply={() => { setApplyType(b.leaveTypeId); setApplyOpen(true); }} />)}
               </motion.div>
@@ -201,7 +225,7 @@ export function DashboardPage() {
                               <div className="bg-danger-soft text-[9px] font-semibold uppercase text-danger">{fmtDate(h.date, "MMM")}</div>
                               <div className="text-[15px] font-semibold leading-6">{fmtDate(h.date, "d")}</div>
                             </div>
-                            <div><p className="text-[13px] font-medium">{h.name}</p><p className="text-[11.5px] text-muted">{fmtDate(h.date, "EEEE")}</p></div>
+                            <div><p className="text-[13px] font-medium">{h.name}</p><p className="text-[11.5px] text-muted">{fmtDate(h.date, "EEEE")}{h.location && ` · ${h.location} only`}</p></div>
                           </li>
                         ))}
                       </ul>

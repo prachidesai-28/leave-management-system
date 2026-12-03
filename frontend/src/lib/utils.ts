@@ -21,7 +21,8 @@ export function fmtRange(start: string, end: string) {
 
 export function fmtDays(n: number | string | null | undefined) {
   const v = Number(n ?? 0);
-  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+  // Up to 2 decimals (hourly leave gives quarter days such as 0.25), without trailing zeros.
+  return String(Math.round(v * 100) / 100);
 }
 
 export function initials(name: string) {

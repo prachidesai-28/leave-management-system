@@ -48,10 +48,12 @@ public class EmployeeController {
             @NotNull LocalDate joinDate,
             LocalDate exitDate,
             @Size(max = 128) String initialPassword,
-            Long version) {
+            Long version,
+            @Pattern(regexp = "^(FEMALE|MALE|OTHER)?$") String gender,
+            @Size(max = 60) String location) {
         EmployeeService.EmployeeInput toInput() {
             return new EmployeeService.EmployeeInput(employeeCode, firstName, lastName, email, jobTitle, departmentId, managerId,
-                    joinDate, exitDate, initialPassword);
+                    joinDate, exitDate, initialPassword, gender, location);
         }
     }
 
@@ -65,6 +67,12 @@ public class EmployeeController {
     public record DepartmentUpdate(@NotBlank @Size(max = 150) String name, boolean active, long version) {}
 
     public record DepartmentView(UUID id, String code, String name, UUID parentId, boolean active, long version) {}
+
+    /** Distinct work locations, for location pickers (employee form, location holidays). */
+    @GetMapping("/employees/locations")
+    public List<String> locations() {
+        return directory.locations(users.get().organizationId());
+    }
 
     @GetMapping("/employees")
     public PageResponse<EmployeeRef> search(@RequestParam(required = false) UUID departmentId,

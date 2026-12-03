@@ -15,6 +15,7 @@ type FormValues = z.infer<typeof schema>;
 
 const DEMO = [
   { email: "employee@acme.test", label: "Employee" },
+  { email: "arjun@acme.test", label: "Manager (Neha's)" },
   { email: "hr@acme.test", label: "HR · Engineering" },
   { email: "admin@acme.test", label: "Super Admin" },
 ];

@@ -11,6 +11,8 @@ describe("formatting", () => {
   it("formats half days and ranges", () => {
     expect(fmtDays(0.5)).toBe("0.5");
     expect(fmtDays("3.00")).toBe("3");
+    expect(fmtDays(0.25)).toBe("0.25");
+    expect(fmtDays(1.75)).toBe("1.75");
     expect(fmtRange("2026-10-21", "2026-10-21")).toBe("Wed, 21 Oct 2026");
     expect(fmtRange("2026-12-28", "2027-01-05")).toBe("28 Dec 2026 – 5 Jan 2027");
     expect(portionLabel("2026-10-21", "2026-10-21", "FIRST_HALF", "FIRST_HALF")).toBe("First half");

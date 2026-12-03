@@ -3,6 +3,7 @@ package com.hrp.hr.leave.web;
 import com.hrp.hr.employees.api.EmployeeDirectory;
 import com.hrp.hr.employees.api.EmployeeDirectory.EmployeeRef;
 import com.hrp.hr.leave.domain.*;
+import com.hrp.hr.leave.service.ApprovalRouting;
 import com.hrp.hr.leave.service.LeaveAccess;
 import com.hrp.hr.leave.service.LeaveValidationService;
 import com.hrp.platform.security.AppUser;
@@ -45,7 +46,11 @@ public class LeaveViews {
                               Map<String, BigDecimal> chargeBreakdown, LeaveStatus status, String reason, boolean reasonRestricted,
                               Instant submittedAt, Instant decidedAt, String decidedBy, String decisionComment,
                               Instant cancelledAt, String cancelledBy, String cancellationReason, Instant createdAt,
-                              int documentCount, List<String> allowedActions, long version, UUID combinedGroupId) {}
+                              int documentCount, List<String> allowedActions, long version, UUID combinedGroupId,
+                              List<ApprovalStepView> approvalSteps, int approvalStep, BigDecimal hours) {}
+
+    /** One step of the request's approval chain. */
+    public record ApprovalStepView(String approver, String label) {}
 
     public record DecisionView(UUID id, String actor, String fromStatus, String toStatus, String comment, Instant at) {}
 
@@ -93,7 +98,9 @@ public class LeaveViews {
                     r.getSubmittedAt(), r.getDecidedAt(), names.get(r.getDecidedBy()), r.getDecisionComment(),
                     r.getCancelledAt(), names.get(r.getCancelledBy()), r.getCancellationReason(), r.getCreatedAt(),
                     withDocs.contains(r.getId()) ? (int) documents.countByLeaveRequestId(r.getId()) : 0,
-                    actions(user, r), r.getVersion(), r.getCombinedGroupId()));
+                    actions(user, r), r.getVersion(), r.getCombinedGroupId(),
+                    ApprovalRouting.chainOf(r).stream().map(a -> new ApprovalStepView(a.name(), a.label)).toList(), r.getApprovalStep(),
+                    r.getHours()));
         }
         return out;
     }

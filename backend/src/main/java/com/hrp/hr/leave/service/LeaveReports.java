@@ -124,7 +124,8 @@ public class LeaveReports {
                 "Approved chargeable leave days per month and leave type (days are counted in the month they fall in).",
                 List.of("from", "to", "departmentId", "leaveTypeId", "scope"), (user, raw) -> {
                     LocalDate today = calendars.today(user.organizationId());
-                    ReportParams p = raw.validated(LocalDate.of(today.getYear(), 1, 1), LocalDate.of(today.getYear(), 12, 31));
+                    var ly = calendars.leaveYear(user.organizationId());
+                    ReportParams p = raw.validated(ly.start(ly.of(today)), ly.end(ly.of(today)));
                     Scoped s = scope(user, p);
                     AbsenceIndex.Snapshot snap = absences.load(user.organizationId(), s.employees(), List.of(LeaveStatus.APPROVED),
                             p.from(), p.to(), p.leaveTypeId(), p.departmentId());
@@ -288,7 +289,8 @@ public class LeaveReports {
                 List.of("year", "departmentId", "leaveTypeId", "scope"), (user, raw) -> {
                     LocalDate today = calendars.today(user.organizationId());
                     ReportParams p = raw.validated(null, null);
-                    int year = p.year() != null ? p.year() : today.getYear();
+                    var ly = calendars.leaveYear(user.organizationId());
+                    int year = p.year() != null ? p.year() : ly.of(today);
                     Scoped s = scope(user, p);
                     List<EmployeeRef> people = directory.all(user.organizationId(), true).stream()
                             .filter(e -> s.employees().map(ids -> ids.contains(e.id())).orElse(true))
@@ -296,7 +298,7 @@ public class LeaveReports {
                             .sorted(Comparator.comparing(EmployeeRef::fullName)).toList();
                     if (people.size() > 2000) throw ApiException.unprocessable("REPORT_TOO_LARGE", "Narrow the report with a department filter");
                     List<Map<String, Object>> rows = new ArrayList<>();
-                    LocalDate asOf = year == today.getYear() ? today : LocalDate.of(year, 12, 31);
+                    LocalDate asOf = year == ly.of(today) ? today : ly.end(year);
                     for (EmployeeRef e : people) {
                         for (BalanceLedgerService.BalanceView b : ledger.balancesFor(user.organizationId(), e.id(), year, asOf)) {
                             if (p.leaveTypeId() != null && !p.leaveTypeId().equals(b.leaveTypeId())) continue;
